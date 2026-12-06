@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "workspace_root": "/workspace",
+  "output_redaction_mode": "secrets_only",
+  "tools": [
+    {
+      "name": "bash",
+      "has_side_effects": true,
+      "arguments": {
+        "required": ["command"],
+        "optional": ["cwd", "timeout_seconds"],
+        "extra": "forbid"
+      },
+      "success_fields": [
+        "ok",
+        "exit_code",
+        "stdout",
+        "stderr",
+        "truncated",
+        "duration_ms",
+        "cwd",
+        "sandbox_reset"
+      ],
+      "nonzero_exit_is_ok": true
+    },
+    {
+      "name": "read_file",
+      "has_side_effects": false,
+      "arguments": {
+        "required": ["path"],
+        "optional": ["offset", "limit"],
+        "extra": "forbid"
+      },
+      "success_fields": [
+        "ok",
+        "path",
+        "content",
+        "start_line",
+        "end_line",
+        "total_lines",
+        "truncated",
+        "sandbox_reset"
+      ]
+    },
+    {
+      "name": "write_file",
+      "has_side_effects": true,
+      "arguments": {
+        "required": ["path", "content"],
+        "optional": [],
+        "extra": "forbid"
+      },
+      "success_fields": [
+        "ok",
+        "path",
+        "bytes_written",
+        "sandbox_reset"
+      ]
+    },
+    {
+      "name": "edit_file",
+      "has_side_effects": true,
+      "arguments": {
+        "required": ["path", "old_string", "new_string"],
+        "optional": ["replace_all"],
+        "extra": "forbid"
+      },
+      "success_fields": [
+        "ok",
+        "path",
+        "replacements",
+        "sandbox_reset"
+      ]
+    },
+    {
+      "name": "glob",
+      "has_side_effects": false,
+      "arguments": {
+        "required": ["pattern"],
+        "optional": ["path"],
+        "extra": "forbid"
+      },
+      "success_fields": [
+        "ok",
+        "base_path",
+        "matches",
+        "total_matches",
+        "truncated",
+        "sandbox_reset"
+      ]
+    },
+    {
+      "name": "grep",
+      "has_side_effects": false,
+      "arguments": {
+        "required": ["pattern"],
+        "optional": ["path", "glob", "case_sensitive", "max_results"],
+        "extra": "forbid"
+      },
+      "success_fields": [
+        "ok",
+        "matches",
+        "total_matches",
+        "truncated",
+        "sandbox_reset"
+      ]
+    }
+  ],
+  "recoverable_error_codes": [
+    "sandbox_unavailable",
+    "sandbox_quota_exceeded",
+    "sandbox_command_timeout",
+    "path_outside_workspace",
+    "file_not_found",
+    "not_a_file",
+    "not_a_directory",
+    "file_too_large",
+    "binary_file_not_supported",
+    "edit_target_not_found",
+    "edit_target_ambiguous",
+    "edit_no_change",
+    "invalid_pattern"
+  ]
+}

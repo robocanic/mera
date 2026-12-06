@@ -117,63 +117,120 @@ Phase 1.2 不提供通用浏览器、JavaScript 执行、认证请求、任意�
 - **v3.0（F9 / P13–P16，已完成）**：纯前端工程规范与架构治理——建立统一中文错误翻译层与 5 级错误展示载体规范（Toast / 独立 `#banner` 槽 / 404 状态页 / 消除双报与静默吞错）、HTTP/SSE 封装超时/取消/领域拆分与断连鉴权探测、抽离高频复用组件并修复流式 `O(1)` `watch` 性能与表单校验拦截、收口 Store 与 Router 边界（兜底路由、参数正则、重试跳转闭环、移出连接句柄、LRU 淘汰）。
 - **v4.0（F10，已完成）**：后端全维度工程加固与多 Worker 租约——新增 `turns` 租约列/心跳与分批过期回收以支持多 Worker 滚动发布，修复 SSE 回放空洞/每 Token 鉴权放大/TTL 续期、`AgentRunner` 缺失 `aclose()` 与双终态、`web_fetch` DNS Rebinding 与同步 CA 读取、认证事务跨 Redis I/O（修订 Phase 1.1 D07/D08）、请求体无界缓冲、`REPEATABLE READ` 只读快照、资源池与超时上限及跨层代码去重。
 
-### Phase 2：Agent 待办
+### Phase 2：可执行代码的隔离环境与产物持久化
 
-> 状态：规划中；启动前必须创建 `docs/specs/phase2/SPEC.md`
+> 状态：规划中；按 `phase2.0` 与 `phase2.1` 两个独立 SPEC 顺序推进（分支对应 `feature/phase2.0`、`feature/phase2.1`）
 
-增加 Agent Tool，例如 `set_todos`：
+由于后续多模态处理、文档/表格产出与复杂技能编排都依赖一个真正的运行环境，Phase 2 先引入隔离沙箱执行能力，再补齐产物文件的持久化对象存储与访问。
 
-- 复用 Phase 1 的 Tool Registry、执行器和 assistant/Tool Message 持久化结构。
-- Tool 接收某个对话的完整待办快照。
-- Tool 调用及结果作为 Agent 轨迹持久化。
-- 当前待办以结构化数据持久化到对话。
-- 新一轮 Agent Loop 构建上下文时注入当前待办。
-- 右侧增加只读待办列表。
-- 待办状态至少包含 `pending`、`in_progress`、`completed` 和 `cancelled`。
-- 是否允许用户手工编辑待办，由 Phase 2 SPEC 决策。
+#### Phase 2.0：沙箱接入（E2B / OpenSandbox）
 
-### Phase 3：产物与对象存储
+> 状态：规划中；启动前必须创建 `docs/specs/phase2.0/SPEC.md` 和独立 ADR
 
-> 状态：规划中；启动前必须创建 `docs/specs/phase3/SPEC.md`
+增加受控的命令和代码隔离执行能力：
 
-增加 Agent Tool，例如 `persist_artifact`：
+- 接入 E2B / OpenSandbox（具体选型与适配器边界由 ADR 冻结），引入应用侧 `SandboxService` 抽象。
+- 复用 Phase 1 通用 Tool Registry、Executor 与 Turn/Message 轨迹持久化，让 Agent 能够在隔离沙箱中执行命令与代码，生成代码、文档、表格等多种类型的产物。
+- 明确 Sandbox 与 Conversation 的绑定关系、TTL、资源配额、出网策略、密钥注入和生命周期回收策略。
+- 本地与生产 runtime 边界及安全隔离约束在 `docs/specs/phase2.0/SPEC.md` 与 ADR 中明确；Phase 2.0 不交付永久对象存储与右侧持久化产物面板（留待 Phase 2.1）。
 
-- Agent 只有显式调用该 Tool，文件才会成为永久产物。
-- 未调用 Tool 的临时文件不进入产物列表。
-- 文件正文存入 S3 兼容对象存储，数据库只保存元数据。
-- PostgreSQL 保存归属、文件名、MIME、大小、哈希、对象 Key 和来源 Message。
-- 右侧增加产物列表、下载及按 MIME 类型提供的安全预览。
-- 本地开发默认使用 MinIO；生产通过 S3-compatible 配置切换实现。
+#### Phase 2.1：OSS 对象存储与产物持久化
 
-### Phase 4：OpenSandbox
+> 状态：规划中；依赖 Phase 2.0，启动前必须创建 `docs/specs/phase2.1/SPEC.md`
 
-> 状态：规划中；启动前必须创建 `docs/specs/phase4/SPEC.md` 和独立 ADR
+解决沙箱环境非持久的问题，实现产物文件的永久存储与安全访问：
 
-增加命令和代码执行能力：
+- 接入 S3 兼容对象存储 / OSS（本地开发默认支持 MinIO 或等价本地对象存储；生产通过配置切换）。
+- 沙箱中的临时文件只有经过显式持久化流程（例如 `persist_artifact` Tool）才会成为永久产物；未显式持久化的临时文件不进入产物列表。
+- 文件正文存入对象存储，PostgreSQL 仅保存元数据（归属、文件名、MIME、大小、哈希、对象 Key 和来源 Message/Turn 等，遵循无物理外键规范）。
+- 前端提供产物列表、下载及按 MIME 类型提供的安全预览。
 
-- 引入 OpenSandbox SDK 和应用侧 `SandboxService` 抽象。
-- 明确 Sandbox 与 Conversation 的绑定关系。
-- 明确 TTL、资源配额、出网策略、密钥注入和文件回收策略。
-- Sandbox 中的文件只有通过 `persist_artifact` 才能进入永久对象存储。
-- 本地使用 Docker runtime；生产预留 Kubernetes runtime。
+### Phase 3：多模态理解与生成模型接入
 
-### Phase 5：生产能力扩展
+> 状态：规划中；启动前按子阶段创建对应 SPEC
 
-> 状态：候选能力池；启动时可以按内聚边界拆成多个 Phase，而不是一次性交付
+补齐电商场景必需的图片与视频多模态理解及生成能力：
 
-- MFA、OIDC/OAuth、邮箱验证、密码找回等 Phase 1.1 之外的身份能力。
-- 管理员能力和可扩展 RBAC。
-- Anthropic-compatible Provider。
-- Gemini-compatible Provider。
-- OpenAI Responses-compatible Provider；可供原生支持 `/responses` 的 OpenAI、Qwen 等服务使用。
-- 用户级模型配置或 BYOK。
-- 多副本下 Conversation Agent Loop 的所有权和租约策略。
-- OpenTelemetry 等完整可观测性。
-- Permission Mode，包括 Tool 可见性过滤、执行前授权以及需要用户确认时的中断和恢复。
-- 应用级 Hook 系统，并通过 Adapter 映射到 LangChain Agent Middleware 生命周期。
-- 用户级长期 Memory，以及与 Conversation Message、Agent 工作状态相互独立的存储边界。
-- 上下文压缩和派生摘要；原始 PostgreSQL Message 不因压缩而删除或覆盖。
-- 如未来确有需求，再评估独立 Worker；它不是当前架构的默认方向。
+- `phase3.0`：接入 Gemini，具备图片/视频理解能力。
+- `phase3.1`：建立统一的生成任务状态机（结合消息队列与持久化状态），支持图片/视频等异步生成任务的全流程管理。
+- `phase3.2`：接入图片生成模型（如 Nano Banana / GPT Image 2，待定）。
+- `phase3.3`：接入视频生成模型（如 Seedance / Kling，待定）。
+
+### Phase 4：流程编排 SOP —— Skills 接入
+
+> 状态：规划中；启动前按子阶段创建对应 SPEC
+
+把高频电商场景的不稳定临场发挥固化为可复用、可编排的流程 SOP：
+
+- `phase4.0`：接入 Skills，固定不同业务场景下的流程 SOP，提升输出稳定性。
+- `phase4.1`：引入 Skills 编排能力，引导模型自行完成意图识别和分流。
+- `phase4.2`（待定）：引入向量能力与 `FindSkills`，支持接入更多 Skills 同时控制 Token 消耗。
+
+### Phase 5：Permission Mode 与 HITL 接入
+
+> 状态：规划中；启动前必须创建 `docs/specs/phase5.0/SPEC.md`
+
+针对高成本或关键操作（如图片/视频生成等）收紧权限并在关键节点引入人工确认：
+
+- `phase5.0`：完成 Permissions 划分（含 Tool 可见性/执行权限控制）与 Human-in-the-Loop（执行前中断、人工确认与恢复）实现。
+
+### Phase 6：竞对与平台数据接入 —— TikHub MCP
+
+> 状态：规划中；启动前按子阶段创建对应 SPEC
+
+通过 MCP 接入主流电商平台商品与趋势数据，打通「选品 → 素材生成」链路：
+
+- `phase6.0`：完善 MCP 基建，接入 TikHub MCP Server。
+- `phase6.1`：新增「智能选品」Skill，串联后续「素材生成」阶段。
+
+### Phase 7：跨对话长期记忆
+
+> 状态：规划中；启动前按子阶段创建对应 SPEC
+
+解决新开对话遗忘用户偏好与历史需求的问题：
+
+- `phase7.0`：梳理长期记忆分类并对比主流开源技术方案。
+- `phase7.1`：实现麦芽（Mera）的长期记忆（基于 PostgreSQL + PGVector 的向量化存储、检索与遗忘），并与 Conversation Message、Agent 工作状态保持独立存储边界。
+
+### Phase 8：上下文压缩
+
+> 状态：规划中；启动前按子阶段创建对应 SPEC
+
+主动压缩长对话上下文，延长单次对话的有效生命周期：
+
+- `phase8.0`：梳理上下文压缩的阶段划分与主流实现方式。
+- `phase8.1`：实现麦芽（Mera）的三阶段上下文压缩与派生摘要；原始 PostgreSQL Message 不因压缩而删除或覆盖。
+
+### Phase 9：SubAgent 协作
+
+> 状态：规划中；启动前按子阶段创建对应 SPEC
+
+引入多 Agent 并行协作，提高复杂调研与多步骤交付效率并降低主上下文占用：
+
+- `phase9.0`：对比主流 SubAgent 实现方式（Supervisor vs Swarm）。
+- `phase9.1`：实现麦芽（Mera）的 Supervisor SubAgent 协作方式。
+
+### Phase 10：IM 接入
+
+> 状态：方向预告；启动前必须创建对应 SPEC
+
+将麦芽（Mera）从 Web 延伸到即时通信渠道入口，具体渠道与能力边界以后续 SPEC 为准。
+
+### Phase 11：定时任务
+
+> 状态：方向预告；启动前必须创建对应 SPEC
+
+扩展可按时间主动触发的 Agent 任务能力，具体调度与隔离边界以后续 SPEC 为准。
+
+### 候选能力池（非主线阶段，按需拆分专题或并入对应 Phase）
+
+以下能力不属于上述 Phase 2–11 主线编号，后续如有需要可按内聚边界单独拆出子阶段 SPEC：
+
+- Agent 待办（如 `set_todos` Tool 与工作区待办列表）。
+- Phase 1.1 之外的扩展身份与权限能力（MFA、OIDC/OAuth、邮箱验证、密码找回、管理员后台与可扩展 RBAC）。
+- 更多对话模型 Provider（Anthropic-compatible、OpenAI Responses-compatible）与用户级模型配置 / BYOK。
+- 应用级 Hook 系统（通过 Adapter 映射到 LangChain Agent Middleware 生命周期）。
+- OpenTelemetry 等完整可观测性；如未来确有需求，再评估独立 Worker。
 
 ## 5. Phase 启动与完成门槛
 

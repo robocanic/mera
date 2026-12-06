@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "defaults": {
+    "enabled": false,
+    "provider": "opensandbox",
+    "default_image": "python:3.12-slim",
+    "workspace_root": "/workspace",
+    "idle_ttl_seconds": 1800,
+    "creating_timeout_seconds": 60,
+    "reaper_interval_seconds": 30,
+    "max_active_sandboxes_per_user": 3,
+    "resources": {
+      "cpu": "1",
+      "memory": "1Gi"
+    },
+    "network": {
+      "egress_mode": "allow_public",
+      "allowed_domains": []
+    },
+    "limits": {
+      "exec_default_timeout_seconds": 30,
+      "exec_max_timeout_seconds": 120,
+      "exec_max_output_bytes": 65536,
+      "read_max_lines": 500,
+      "read_max_bytes": 131072,
+      "write_max_bytes": 524288,
+      "glob_max_results": 200,
+      "grep_max_results": 100
+    },
+    "opensandbox": {
+      "domain": "localhost:8080",
+      "protocol": "http",
+      "api_key": null,
+      "request_timeout_seconds": 30
+    }
+  },
+  "production_guards": {
+    "forbid_egress_modes": ["allow_public"],
+    "require_non_placeholder_api_key": true,
+    "allowlist_requires_non_empty_domains": true
+  }
+}
