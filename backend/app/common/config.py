@@ -398,6 +398,136 @@ class EventSettings(_SettingsGroup):
         return self
 
 
+class SandboxProviderName(StrEnum):
+    """Supported isolated sandbox execution providers."""
+
+    OPENSANDBOX = "opensandbox"
+
+
+class SandboxEgressMode(StrEnum):
+    """Supported outbound network egress policies for sandboxes."""
+
+    ALLOW_PUBLIC = "allow_public"
+    DENY_ALL = "deny_all"
+    ALLOWLIST = "allowlist"
+
+
+_SANDBOX_DOMAIN_PATTERN = re.compile(
+    r"^(?:\*\.)?(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*"
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z"
+)
+
+
+class SandboxResourceSettings(_SettingsGroup):
+    """Per-sandbox CPU and memory resource quotas."""
+
+    cpu: str = Field(default="1", min_length=1, max_length=32)
+    memory: str = Field(default="1Gi", min_length=1, max_length=32)
+
+
+class SandboxNetworkSettings(_SettingsGroup):
+    """Outbound network policy settings for isolated sandboxes."""
+
+    egress_mode: SandboxEgressMode = SandboxEgressMode.ALLOW_PUBLIC
+    allowed_domains: frozenset[str] = Field(default_factory=frozenset, max_length=200)
+
+    @field_validator("allowed_domains", mode="before")
+    @classmethod
+    def normalize_allowed_domains(cls, value: object) -> object:
+        if not isinstance(value, (list, tuple, set, frozenset)):
+            return value
+        normalized: set[str] = set()
+        for item in value:
+            if not isinstance(item, str):
+                raise ValueError("sandbox allowed_domains entries must be strings")
+            cleaned = item.strip().rstrip(".").casefold()
+            wildcard = cleaned.startswith("*.")
+            host_part = cleaned[2:] if wildcard else cleaned
+            try:
+                ascii_host = normalize_hostname(host_part)
+            except UnicodeError as exc:
+                raise ValueError("sandbox allowed_domains entry is invalid") from exc
+            candidate = f"*.{ascii_host}" if wildcard else ascii_host
+            if not _SANDBOX_DOMAIN_PATTERN.fullmatch(candidate):
+                raise ValueError("sandbox allowed_domains entry is invalid")
+            normalized.add(candidate)
+        return frozenset(normalized)
+
+
+class SandboxLimitSettings(_SettingsGroup):
+    """Execution timeout and file/output bounds for sandbox tools."""
+
+    exec_default_timeout_seconds: int = Field(default=30, ge=1, le=300)
+    exec_max_timeout_seconds: int = Field(default=120, ge=1, le=600)
+    exec_max_output_bytes: int = Field(default=65_536, ge=256, le=2 * 1024 * 1024)
+    read_max_lines: int = Field(default=500, ge=1, le=5_000)
+    read_max_bytes: int = Field(default=131_072, ge=1_024, le=4 * 1024 * 1024)
+    write_max_bytes: int = Field(default=524_288, ge=1_024, le=10 * 1024 * 1024)
+    glob_max_results: int = Field(default=200, ge=1, le=2_000)
+    grep_max_results: int = Field(default=100, ge=1, le=1_000)
+
+    @model_validator(mode="after")
+    def validate_timeout_bounds(self) -> Self:
+        if self.exec_default_timeout_seconds > self.exec_max_timeout_seconds:
+            raise ValueError(
+                "sandbox.limits.exec_default_timeout_seconds must not exceed "
+                "sandbox.limits.exec_max_timeout_seconds"
+            )
+        return self
+
+
+class OpenSandboxConnectionSettings(_SettingsGroup):
+    """Connection settings for the OpenSandbox lifecycle server."""
+
+    domain: str = Field(default="localhost:8080", min_length=1, max_length=255)
+    protocol: Literal["http", "https"] = "http"
+    api_key: SecretStr | None = None
+    request_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+
+
+class SandboxSettings(_SettingsGroup):
+    """Isolated sandbox execution settings."""
+
+    enabled: bool = False
+    provider: SandboxProviderName = SandboxProviderName.OPENSANDBOX
+    default_image: str = Field(default="python:3.12-slim", min_length=1, max_length=256)
+    workspace_root: str = Field(default="/workspace", min_length=2, max_length=256)
+    idle_ttl_seconds: int = Field(default=1_800, ge=60, le=86_400)
+    creating_timeout_seconds: int = Field(default=60, ge=5, le=300)
+    reaper_interval_seconds: int = Field(default=30, ge=5, le=600)
+    max_active_sandboxes_per_user: int = Field(default=3, ge=1, le=20)
+    resources: SandboxResourceSettings = Field(default_factory=SandboxResourceSettings)
+    network: SandboxNetworkSettings = Field(default_factory=SandboxNetworkSettings)
+    limits: SandboxLimitSettings = Field(default_factory=SandboxLimitSettings)
+    opensandbox: OpenSandboxConnectionSettings = Field(
+        default_factory=OpenSandboxConnectionSettings
+    )
+
+    @field_validator("workspace_root")
+    @classmethod
+    def validate_workspace_root(cls, value: str) -> str:
+        if (
+            not value.startswith("/")
+            or "\x00" in value
+            or ".." in value.split("/")
+            or value == "/"
+        ):
+            raise ValueError("sandbox.workspace_root must be a clean absolute non-root POSIX path")
+        return value.rstrip("/")
+
+    @model_validator(mode="after")
+    def validate_network_invariants(self) -> Self:
+        if (
+            self.enabled
+            and self.network.egress_mode is SandboxEgressMode.ALLOWLIST
+            and not self.network.allowed_domains
+        ):
+            raise ValueError(
+                "sandbox.network.allowed_domains must not be empty when egress_mode is allowlist"
+            )
+        return self
+
+
 class Settings(BaseSettings):
     """Complete Phase 1 settings loaded from a grouped YAML document."""
 
@@ -416,6 +546,7 @@ class Settings(BaseSettings):
     llm: LLMSettings
     agent: AgentSettings
     events: EventSettings
+    sandbox: SandboxSettings = Field(default_factory=SandboxSettings)
 
     @model_validator(mode="after")
     def validate_auth_environment(self) -> Self:
@@ -444,6 +575,22 @@ class Settings(BaseSettings):
                     "staging and production forbid "
                     "agent.tools.web_fetch.allow_all_public_hosts"
                 )
+            if self.sandbox.enabled:
+                if self.sandbox.network.egress_mode is SandboxEgressMode.ALLOW_PUBLIC:
+                    raise ValueError(
+                        "staging and production forbid sandbox.network.egress_mode=allow_public"
+                    )
+                api_key = self.sandbox.opensandbox.api_key
+                if api_key is None or not api_key.get_secret_value().strip():
+                    raise ValueError(
+                        "staging and production require sandbox.opensandbox.api_key"
+                    )
+                lowered_key = api_key.get_secret_value().casefold()
+                if any(marker in lowered_key for marker in ("replace", "example", "development")):
+                    raise ValueError(
+                        "staging and production require a non-placeholder "
+                        "sandbox.opensandbox.api_key"
+                    )
         return self
 
     @classmethod
