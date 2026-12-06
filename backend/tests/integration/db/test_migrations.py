@@ -18,7 +18,8 @@ pytestmark = pytest.mark.asyncio
 PREVIOUS_REVISION = "20260809_0002_phase15_auth"
 TURNS_REVISION = "20261205_0003_fix_phase1_turns"
 F8_REVISION = "20261205_0004_fix_phase1_f8_indexes"
-HEAD_REVISION = "20261205_0005_fix_phase1_f10_backend_hardening"
+F10_REVISION = "20261205_0005_fix_phase1_f10_backend_hardening"
+HEAD_REVISION = "20261206_0006_phase20_sandboxes"
 
 
 def _alembic_config(database_url: str) -> Config:
@@ -955,6 +956,40 @@ async def test_f10_backend_hardening_migration_reversible_and_offline_sql_works(
             }
             assert "lease_owner" in cols
             assert "lease_expires_at" in cols
+    finally:
+        await database_engine.dispose()
+        await asyncio.to_thread(command.upgrade, alembic_config, "head")
+
+
+async def test_phase20_sandboxes_migration_reversible_and_zero_fks(
+    database_url: str,
+    database_engine: AsyncEngine,
+) -> None:
+    alembic_config = _alembic_config(database_url)
+    try:
+        async with database_engine.connect() as conn:
+            assert (
+                await conn.scalar(text("SELECT count(*) FROM pg_constraint WHERE contype = 'f'"))
+                == 0
+            )
+            exists_head = await conn.scalar(text("SELECT to_regclass('sandboxes')"))
+            assert exists_head == "sandboxes"
+
+        await database_engine.dispose()
+        await asyncio.to_thread(command.downgrade, alembic_config, F10_REVISION)
+        async with database_engine.connect() as conn:
+            exists_down = await conn.scalar(text("SELECT to_regclass('sandboxes')"))
+            assert exists_down is None
+
+        await database_engine.dispose()
+        await asyncio.to_thread(command.upgrade, alembic_config, "head")
+        async with database_engine.connect() as conn:
+            exists_up = await conn.scalar(text("SELECT to_regclass('sandboxes')"))
+            assert exists_up == "sandboxes"
+            assert (
+                await conn.scalar(text("SELECT count(*) FROM pg_constraint WHERE contype = 'f'"))
+                == 0
+            )
     finally:
         await database_engine.dispose()
         await asyncio.to_thread(command.upgrade, alembic_config, "head")

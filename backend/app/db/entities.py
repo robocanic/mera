@@ -14,6 +14,7 @@ from backend.app.agent import (
     TurnUsage,
 )
 from backend.app.db.base import RecordStatus, UserRole
+from backend.app.sandbox.contracts import SandboxStatus
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, model_validator
 
 
@@ -182,3 +183,31 @@ class UnmatchedToolCall(DatabaseModel):
     assistant_sequence_no: int = Field(gt=0)
     tool_call_index: int = Field(ge=0)
     tool_call: PersistedToolCall
+
+
+class SandboxRecord(DatabaseModel):
+    id: int = Field(gt=0)
+    user_id: int = Field(gt=0)
+    conversation_id: int = Field(gt=0)
+    provider: str = Field(min_length=1, max_length=64)
+    external_sandbox_id: str | None = Field(default=None, max_length=256)
+    image: str = Field(min_length=1, max_length=256)
+    workspace_root: str = Field(min_length=2, max_length=256)
+    sandbox_status: SandboxStatus
+    lease_owner: str | None = Field(default=None, max_length=128)
+    creating_expires_at: datetime | None = None
+    expires_at: datetime | None = None
+    last_used_at: datetime | None = None
+    destroyed_at: datetime | None = None
+    error_code: str | None = Field(default=None, max_length=100)
+    status: RecordStatus
+    created_at: datetime
+    updated_at: datetime
+
+
+class CreateSandboxSlot(DatabaseModel):
+    provider: str = Field(min_length=1, max_length=64)
+    image: str = Field(min_length=1, max_length=256)
+    workspace_root: str = Field(min_length=2, max_length=256)
+    lease_owner: str = Field(min_length=1, max_length=128)
+    creating_expires_at: datetime

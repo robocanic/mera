@@ -1,8 +1,14 @@
 """ORM-to-value mapping kept inside the database adapter."""
 
 from backend.app.agent import PersistedToolCall, ProviderState
-from backend.app.db.entities import ConversationRecord, MessageRecord, TurnRecord, UserRecord
-from backend.app.db.models import Conversation, Message, Turn, User
+from backend.app.db.entities import (
+    ConversationRecord,
+    MessageRecord,
+    SandboxRecord,
+    TurnRecord,
+    UserRecord,
+)
+from backend.app.db.models import Conversation, Message, Sandbox, Turn, User
 from pydantic import SecretStr
 
 
@@ -92,6 +98,28 @@ def to_message_record(model: Message) -> MessageRecord:
         client_message_id=model.client_message_id,
         provider_state=provider_state,
         metadata=dict(model.message_metadata),
+        status=model.status,
+        created_at=model.created_at,
+        updated_at=model.updated_at,
+    )
+
+
+def to_sandbox_record(model: Sandbox) -> SandboxRecord:
+    return SandboxRecord(
+        id=model.id,
+        user_id=model.user_id,
+        conversation_id=model.conversation_id,
+        provider=model.provider,
+        external_sandbox_id=model.external_sandbox_id,
+        image=model.image,
+        workspace_root=model.workspace_root,
+        sandbox_status=model.sandbox_status,
+        lease_owner=model.lease_owner,
+        creating_expires_at=model.creating_expires_at,
+        expires_at=model.expires_at,
+        last_used_at=model.last_used_at,
+        destroyed_at=model.destroyed_at,
+        error_code=model.error_code,
         status=model.status,
         created_at=model.created_at,
         updated_at=model.updated_at,

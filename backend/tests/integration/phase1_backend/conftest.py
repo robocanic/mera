@@ -75,6 +75,9 @@ async def clean_plan11_state(
     del plan11_redis
     async with plan11_engine.begin() as connection:
         await connection.execute(
-            text("TRUNCATE TABLE turns, messages, conversations, users RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE TABLE sandboxes, turns, messages, conversations, users "
+                "RESTART IDENTITY CASCADE"
+            )
         )
     yield
