@@ -14,6 +14,7 @@ from backend.app.agent.tools.base import (
     ToolDefinition,
     ToolErrorCode,
     ToolOutput,
+    ToolOutputRedaction,
     tool_error_result,
 )
 from pydantic import JsonValue, ValidationError
@@ -109,7 +110,9 @@ class ToolExecutor(BaseToolExecutor):
         if not isinstance(output, ToolOutput):
             return tool_error_result(ToolErrorCode.EXECUTION_FAILED)
 
-        serialized = _serialize_value(_redact_json(output.root))
+        serialized = _serialize_value(
+            _redact_json(output.root, mode=definition.output_redaction)
+        )
         max_output_bytes = definition.max_output_bytes or self._default_max_output_bytes
         if len(serialized.encode("utf-8")) > max_output_bytes:
             return tool_error_result(ToolErrorCode.OUTPUT_TOO_LARGE)
@@ -128,23 +131,32 @@ def _serialize_value(value: JsonValue) -> str:
     )
 
 
-def _redact_sensitive_values(content: str) -> str:
+def _redact_sensitive_values(
+    content: str,
+    *,
+    mode: ToolOutputRedaction,
+) -> str:
     content = _BEARER_TOKEN.sub(f"Bearer {_REDACTED}", content)
-    content = _SENSITIVE_VALUE.sub(rf"\1\2{_REDACTED}\2", content)
+    if mode is ToolOutputRedaction.STRICT:
+        content = _SENSITIVE_VALUE.sub(rf"\1\2{_REDACTED}\2", content)
     return _OPENAI_STYLE_KEY.sub(_REDACTED, content)
 
 
-def _redact_json(value: JsonValue) -> JsonValue:
+def _redact_json(
+    value: JsonValue,
+    *,
+    mode: ToolOutputRedaction = ToolOutputRedaction.STRICT,
+) -> JsonValue:
     if isinstance(value, str):
-        return _redact_sensitive_values(value)
+        return _redact_sensitive_values(value, mode=mode)
     if isinstance(value, list):
-        return [_redact_json(item) for item in value]
+        return [_redact_json(item, mode=mode) for item in value]
     if isinstance(value, dict):
         return {
             key: (
                 _REDACTED
-                if _is_sensitive_key(key)
-                else _redact_json(item)
+                if mode is ToolOutputRedaction.STRICT and _is_sensitive_key(key)
+                else _redact_json(item, mode=mode)
             )
             for key, item in value.items()
         }

@@ -245,6 +245,7 @@ class AgentRunner:
                 executor=self._tool_executor,
                 persistence=self._persistence,
                 coordinator=ParallelToolCoordinator(),
+                has_side_effects=self._tool_registry.has_side_effects,
             )
             limits = LimitMiddleware(
                 max_model_calls=self._max_model_calls,

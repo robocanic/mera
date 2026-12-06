@@ -6,7 +6,13 @@ import logging
 
 import pytest
 from backend.app.agent import AgentExecutionContext, ToolExecutionResult, ToolInvocation
-from backend.app.agent.tools import ToolDefinition, ToolErrorCode, ToolOutput, ToolRegistry
+from backend.app.agent.tools import (
+    ToolDefinition,
+    ToolErrorCode,
+    ToolOutput,
+    ToolOutputRedaction,
+    ToolRegistry,
+)
 from backend.tests.fakes.tools import (
     FakeToolArguments,
     ToolTrace,
@@ -337,3 +343,52 @@ async def test_tool_executor_logs_warning_on_timeout(
     assert record.__dict__["tool_name"] == inv.name
     assert record.__dict__["error_code"] == ToolErrorCode.TIMEOUT.value
     assert record.__dict__["exception_type"] == "TimeoutError"
+
+
+@pytest.mark.asyncio
+async def test_secrets_only_redaction_preserves_code_identifiers_but_redacts_tokens() -> None:
+    sample = (
+        "def login(password: str, token: str):\n"
+        "    api_key = os.getenv('KEY')\n"
+        "    hdr = 'Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig'\n"
+        "    raw = 'sk-proj-1234567890abcdef'\n"
+    )
+
+    async def return_code(
+        arguments: BaseModel,
+        execution_context: AgentExecutionContext,
+    ) -> ToolOutput:
+        del arguments, execution_context
+        return ToolOutput(root={"ok": True, "content": sample})
+
+    tools = registry(max_output_bytes=8_192)
+    tools.register(
+        ToolDefinition(
+            name="strict_reader",
+            description="Default strict redaction.",
+            args_schema=FakeToolArguments,
+            handler=return_code,
+        )
+    )
+    tools.register(
+        ToolDefinition(
+            name="workspace_reader",
+            description="Secrets-only redaction for zero-secret sandbox files.",
+            args_schema=FakeToolArguments,
+            handler=return_code,
+            output_redaction=ToolOutputRedaction.SECRETS_ONLY,
+        )
+    )
+
+    strict_res = await tools.executor.execute(invocation("strict_reader", '{"value":"x"}'))
+    assert strict_res.success is True
+    assert "password: [REDACTED]" in strict_res.content
+
+    ws_res = await tools.executor.execute(invocation("workspace_reader", '{"value":"x"}'))
+    assert ws_res.success is True
+    payload = json.loads(ws_res.content)
+    assert "def login(password: str, token: str):" in payload["content"]
+    assert "api_key = os.getenv('KEY')" in payload["content"]
+    assert "eyJhbGciOiJIUzI1NiJ9" not in payload["content"]
+    assert "sk-proj-1234567890abcdef" not in payload["content"]
+    assert "Bearer [REDACTED]" in payload["content"]

@@ -72,11 +72,13 @@ class ToolExecutionMiddleware(AgentMiddleware[AgentState[None], None]):
         executor: BaseToolExecutor,
         persistence: BaseMessagePersistence,
         coordinator: ParallelToolCoordinator,
+        has_side_effects: Callable[[str], bool] | None = None,
     ) -> None:
         self._context = context
         self._executor = executor
         self._persistence = persistence
         self._coordinator = coordinator
+        self._has_side_effects = has_side_effects
         self._pending: dict[str, _PendingToolCall] = {}
 
     def register_batch(self, message: AIMessage) -> None:
@@ -112,7 +114,20 @@ class ToolExecutionMiddleware(AgentMiddleware[AgentState[None], None]):
                     context=self._context,
                 )
             )
-        batch = self._coordinator.register_batch(invocations)
+        side_effect_indexes = (
+            frozenset(
+                invocation.index
+                for invocation in invocations
+                if invocation.tool_call_id not in invalid_ids
+                and self._has_side_effects(invocation.name)
+            )
+            if self._has_side_effects is not None
+            else frozenset()
+        )
+        batch = self._coordinator.register_batch(
+            invocations,
+            side_effect_indexes=side_effect_indexes,
+        )
         self._pending = {
             invocation.tool_call_id: _PendingToolCall(
                 invocation=invocation,

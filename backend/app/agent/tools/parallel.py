@@ -19,9 +19,14 @@ type ToolResultCommitter = Callable[
 
 
 class ParallelToolBatch:
-    """Run one assistant message's Tool Calls concurrently and commit by index."""
+    """Run read-only calls concurrently, serialize side-effect barriers, and commit by index."""
 
-    def __init__(self, invocations: Sequence[ToolInvocation]) -> None:
+    def __init__(
+        self,
+        invocations: Sequence[ToolInvocation],
+        *,
+        side_effect_indexes: frozenset[int] = frozenset(),
+    ) -> None:
         if not invocations:
             raise ToolBatchRegistrationError(
                 ToolBatchErrorCode.INVALID_BATCH,
@@ -57,6 +62,8 @@ class ParallelToolBatch:
         self._aborted = False
         self._slot_events = tuple(asyncio.Event() for _ in ordered)
         self._slot_events[0].set()
+        self._exec_done_events = tuple(asyncio.Event() for _ in ordered)
+        self._exec_dependencies = _build_exec_dependencies(len(ordered), side_effect_indexes)
 
     @property
     def is_aborted(self) -> bool:
@@ -81,8 +88,12 @@ class ParallelToolBatch:
             raise
 
         try:
+            await self._wait_for_exec_barrier(invocation)
             on_start(invocation)
-            result = await executor.execute(invocation)
+            try:
+                result = await executor.execute(invocation)
+            finally:
+                self._exec_done_events[invocation.index].set()
             await self._wait_for_commit(invocation)
             await commit_result(invocation, result)
             self._finish_commit(invocation)
@@ -97,10 +108,22 @@ class ParallelToolBatch:
         return result
 
     def abort(self) -> None:
-        """Synchronously wake all commit waiters and permanently fail this batch."""
+        """Synchronously wake all execution/commit waiters and permanently fail this batch."""
         self._aborted = True
+        for event in self._exec_done_events:
+            event.set()
         for event in self._slot_events:
             event.set()
+
+    async def _wait_for_exec_barrier(self, invocation: ToolInvocation) -> None:
+        deps = self._exec_dependencies[invocation.index]
+        for dep_index in deps:
+            await self._exec_done_events[dep_index].wait()
+            if self._aborted:
+                raise ToolBatchAbortedError(
+                    ToolBatchErrorCode.ABORTED,
+                    "Tool Call batch was aborted.",
+                )
 
     def _enter(self, invocation: ToolInvocation) -> None:
         position = self._positions.get(invocation.tool_call_id)
@@ -160,5 +183,24 @@ class ParallelToolCoordinator:
     def register_batch(
         self,
         invocations: Sequence[ToolInvocation],
+        *,
+        side_effect_indexes: frozenset[int] = frozenset(),
     ) -> ParallelToolBatch:
-        return ParallelToolBatch(invocations)
+        return ParallelToolBatch(invocations, side_effect_indexes=side_effect_indexes)
+
+
+def _build_exec_dependencies(
+    count: int,
+    side_effect_indexes: frozenset[int],
+) -> tuple[tuple[int, ...], ...]:
+    deps: list[tuple[int, ...]] = []
+    last_side_effect: int | None = None
+    for idx in range(count):
+        if idx in side_effect_indexes:
+            # Side-effect call waits for all preceding calls since last barrier (or 0).
+            start = 0 if last_side_effect is None else last_side_effect
+            deps.append(tuple(range(start, idx)))
+            last_side_effect = idx
+        else:
+            deps.append(() if last_side_effect is None else (last_side_effect,))
+    return tuple(deps)

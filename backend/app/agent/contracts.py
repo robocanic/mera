@@ -103,6 +103,11 @@ class BaseToolRegistry(ABC):
     def snapshot(self, context: AgentExecutionContext) -> Sequence[BaseTool]:
         """Return the immutable Tool set for one Agent Loop."""
 
+    def has_side_effects(self, name: str) -> bool:
+        """Return whether the named Tool mutates workspace/external state."""
+        del name
+        return False
+
 
 class BaseToolExecutor(ABC):
     @abstractmethod

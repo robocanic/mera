@@ -100,6 +100,13 @@ class ToolOutput(RootModel[JsonValue]):
     model_config = ConfigDict(frozen=True)
 
 
+class ToolOutputRedaction(StrEnum):
+    """Output redaction policy applied by ToolExecutor."""
+
+    STRICT = "strict"
+    SECRETS_ONLY = "secrets_only"
+
+
 class ToolDefinition(BaseModel):
     """Explicitly registered runtime definition for one application Tool."""
 
@@ -120,6 +127,7 @@ class ToolDefinition(BaseModel):
         le=100 * 1024 * 1024,
     )
     has_side_effects: bool = False
+    output_redaction: ToolOutputRedaction = ToolOutputRedaction.STRICT
 
     @model_validator(mode="after")
     def require_closed_business_arguments(self) -> "ToolDefinition":

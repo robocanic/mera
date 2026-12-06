@@ -42,6 +42,10 @@ class ToolRegistry(BaseToolRegistry):
         self._definitions[definition.name] = definition
         self._cached_snapshot = None
 
+    def has_side_effects(self, name: str) -> bool:
+        definition = self._definitions.get(name)
+        return definition.has_side_effects if definition is not None else False
+
     def snapshot(self, context: AgentExecutionContext) -> Sequence[BaseTool]:
         """Return an immutable, insertion-ordered LangChain Tool view."""
         del context
