@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import shlex
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -41,6 +42,7 @@ from opensandbox.exceptions import (
     SandboxUnhealthyException,
 )
 from opensandbox.models.execd import Execution, RunCommandOpts
+from opensandbox.models.filesystem import WriteEntry
 from opensandbox.models.sandboxes import NetworkPolicy, NetworkRule
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -48,10 +50,12 @@ _LOGGER = logging.getLogger(__name__)
 _HELPER_TIMEOUT_SECONDS = 30
 _MAX_GREP_LINE_CHARS = 500
 
-# In-container parameterized helper scripts executed via native list[str] argv (zero shell parsing).
+# In-container parameterized helper scripts.
+# All untrusted arguments travel in MERA_HELPER_PAYLOAD (env var) rather than shell syntax,
+# guaranteeing zero command-injection surface across execd v1.1.0+ (which requires str commands).
 _READ_BYTES_SCRIPT = r"""
 import base64, json, os, sys
-p = json.loads(sys.argv[1])
+p = json.loads(os.environ["MERA_HELPER_PAYLOAD"])
 root = os.path.realpath(p["workspace_root"])
 target = os.path.realpath(p["path"])
 if target != root and not target.startswith(root + os.sep):
@@ -75,9 +79,9 @@ if len(data) > p["max_bytes"]:
 print(json.dumps({"ok": True, "data_b64": base64.b64encode(data).decode("ascii")}))
 """
 
-_WRITE_BYTES_SCRIPT = r"""
-import base64, json, os, sys
-p = json.loads(sys.argv[1])
+_PREPARE_WRITE_SCRIPT = r"""
+import json, os, sys
+p = json.loads(os.environ["MERA_HELPER_PAYLOAD"])
 root = os.path.realpath(p["workspace_root"])
 raw_target = p["path"]
 parent = os.path.dirname(raw_target)
@@ -96,15 +100,12 @@ if os.path.islink(target) or os.path.exists(target):
         print(json.dumps({"ok": False, "error_code": "not_a_file"}))
         sys.exit(0)
     target = real_target
-data = base64.b64decode(p["data_b64"].encode("ascii"))
-with open(target, "wb") as fh:
-    fh.write(data)
-print(json.dumps({"ok": True}))
+print(json.dumps({"ok": True, "resolved_path": target}))
 """
 
 _READ_SLICE_SCRIPT = r"""
 import json, os, sys
-p = json.loads(sys.argv[1])
+p = json.loads(os.environ["MERA_HELPER_PAYLOAD"])
 root = os.path.realpath(p["workspace_root"])
 target = os.path.realpath(p["path"])
 if target != root and not target.startswith(root + os.sep):
@@ -171,7 +172,7 @@ print(json.dumps({
 
 _GLOB_SCRIPT = r"""
 import fnmatch, json, os, sys
-p = json.loads(sys.argv[1])
+p = json.loads(os.environ["MERA_HELPER_PAYLOAD"])
 root = os.path.realpath(p["workspace_root"])
 base = os.path.realpath(p["base_path"])
 if base != root and not base.startswith(root + os.sep):
@@ -220,7 +221,7 @@ print(json.dumps({
 
 _GREP_SCRIPT = r"""
 import fnmatch, json, os, re, sys
-p = json.loads(sys.argv[1])
+p = json.loads(os.environ["MERA_HELPER_PAYLOAD"])
 root = os.path.realpath(p["workspace_root"])
 target = os.path.realpath(p["target_path"])
 if target != root and not target.startswith(root + os.sep):
@@ -307,6 +308,10 @@ class _ReadBytesResponse(_HelperBaseResponse):
     data_b64: str | None = None
 
 
+class _PrepareWriteResponse(_HelperBaseResponse):
+    resolved_path: str | None = None
+
+
 class _ReadSliceResponse(_HelperBaseResponse):
     path: str = ""
     content: str = ""
@@ -358,34 +363,32 @@ def build_network_policy(policy: SandboxNetworkPolicy) -> NetworkPolicy | None:
     return NetworkPolicy(default_action="deny", egress=rules)
 
 
-def build_read_bytes_argv(*, workspace_root: str, path: str, max_bytes: int) -> list[str]:
+def build_read_bytes_helper(
+    *, workspace_root: str, path: str, max_bytes: int
+) -> tuple[str, str]:
     payload = json.dumps(
         {"workspace_root": workspace_root, "path": path, "max_bytes": max_bytes},
         separators=(",", ":"),
     )
-    return ["python3", "-c", _READ_BYTES_SCRIPT, payload]
+    return _READ_BYTES_SCRIPT, payload
 
 
-def build_write_bytes_argv(*, workspace_root: str, path: str, content: bytes) -> list[str]:
+def build_prepare_write_helper(*, workspace_root: str, path: str) -> tuple[str, str]:
     payload = json.dumps(
-        {
-            "workspace_root": workspace_root,
-            "path": path,
-            "data_b64": base64.b64encode(content).decode("ascii"),
-        },
+        {"workspace_root": workspace_root, "path": path},
         separators=(",", ":"),
     )
-    return ["python3", "-c", _WRITE_BYTES_SCRIPT, payload]
+    return _PREPARE_WRITE_SCRIPT, payload
 
 
-def build_read_slice_argv(
+def build_read_slice_helper(
     *,
     workspace_root: str,
     path: str,
     offset: int,
     limit: int,
     max_bytes: int,
-) -> list[str]:
+) -> tuple[str, str]:
     payload = json.dumps(
         {
             "workspace_root": workspace_root,
@@ -396,16 +399,16 @@ def build_read_slice_argv(
         },
         separators=(",", ":"),
     )
-    return ["python3", "-c", _READ_SLICE_SCRIPT, payload]
+    return _READ_SLICE_SCRIPT, payload
 
 
-def build_glob_argv(
+def build_glob_helper(
     *,
     workspace_root: str,
     base_path: str,
     pattern: str,
     max_results: int,
-) -> list[str]:
+) -> tuple[str, str]:
     payload = json.dumps(
         {
             "workspace_root": workspace_root,
@@ -415,10 +418,10 @@ def build_glob_argv(
         },
         separators=(",", ":"),
     )
-    return ["python3", "-c", _GLOB_SCRIPT, payload]
+    return _GLOB_SCRIPT, payload
 
 
-def build_grep_argv(
+def build_grep_helper(
     *,
     workspace_root: str,
     target_path: str,
@@ -426,7 +429,7 @@ def build_grep_argv(
     glob: str | None,
     case_sensitive: bool,
     max_results: int,
-) -> list[str]:
+) -> tuple[str, str]:
     payload = json.dumps(
         {
             "workspace_root": workspace_root,
@@ -439,14 +442,16 @@ def build_grep_argv(
         },
         separators=(",", ":"),
     )
-    return ["python3", "-c", _GREP_SCRIPT, payload]
+    return _GREP_SCRIPT, payload
 
 
 def map_sdk_exception(exc: Exception) -> SandboxError:
     """Convert any opensandbox exception into a sanitized domain SandboxError."""
     if isinstance(exc, SandboxError):
         return exc
-    if isinstance(exc, (SandboxTimeoutException, SandboxReadyTimeoutException, TimeoutError)):
+    if isinstance(exc, SandboxReadyTimeoutException):
+        return SandboxError(SandboxErrorCode.SANDBOX_UNAVAILABLE)
+    if isinstance(exc, (SandboxTimeoutException, TimeoutError)):
         return SandboxCommandTimeoutError()
     return SandboxError(SandboxErrorCode.SANDBOX_UNAVAILABLE)
 
@@ -510,12 +515,14 @@ class OpenSandboxProvider:
             api_key=api_key,
             request_timeout=timedelta(seconds=self._settings.request_timeout_seconds),
             transport=self._transport,
+            use_server_proxy=self._settings.use_server_proxy,
         )
 
     async def create(self, spec: SandboxCreateSpec) -> SandboxHandle:
         try:
             client = await OpenSandboxClient.create(
                 image=spec.image,
+                entrypoint=["/bin/sh", "-c", "trap 'exit 0' TERM INT; while true; do sleep 3600; done"],
                 timeout=timedelta(seconds=spec.ttl_seconds),
                 ready_timeout=timedelta(seconds=spec.ready_timeout_seconds),
                 env=dict(spec.env),
@@ -532,7 +539,7 @@ class OpenSandboxProvider:
 
         try:
             await client.commands.run(
-                ["mkdir", "-p", spec.workspace_root],
+                f"mkdir -p {shlex.quote(spec.workspace_root)}",
                 opts=RunCommandOpts(timeout=timedelta(seconds=_HELPER_TIMEOUT_SECONDS)),
             )
             sandbox_id = client.id
@@ -618,7 +625,7 @@ class OpenSandboxProvider:
         client = await self._connect_client(handle.external_sandbox_id)
         try:
             execution = await client.commands.run(
-                ["/bin/sh", "-c", f"exec </dev/null\n{request.command}"],
+                f"exec </dev/null\n{request.command}",
                 opts=RunCommandOpts(
                     working_directory=request.cwd,
                     timeout=timedelta(seconds=request.timeout_seconds),
@@ -657,12 +664,12 @@ class OpenSandboxProvider:
         *,
         max_bytes: int,
     ) -> bytes:
-        argv = build_read_bytes_argv(
+        script, payload = build_read_bytes_helper(
             workspace_root=handle.workspace_root,
             path=path,
             max_bytes=max_bytes,
         )
-        parsed = await self._run_helper_json(handle, argv, _ReadBytesResponse)
+        parsed = await self._run_helper_json(handle, script, payload, _ReadBytesResponse)
         if not parsed.ok or parsed.data_b64 is None:
             raise _raise_helper_error(parsed.error_code)
         return base64.b64decode(parsed.data_b64.encode("ascii"))
@@ -673,28 +680,42 @@ class OpenSandboxProvider:
         path: str,
         content: bytes,
     ) -> None:
-        argv = build_write_bytes_argv(
+        script, payload = build_prepare_write_helper(
             workspace_root=handle.workspace_root,
             path=path,
-            content=content,
         )
-        parsed = await self._run_helper_json(handle, argv, _HelperBaseResponse)
-        if not parsed.ok:
-            raise _raise_helper_error(parsed.error_code)
+        client = await self._connect_client(handle.external_sandbox_id)
+        try:
+            parsed = await self._run_helper_json_with_client(
+                client,
+                workspace_root=handle.workspace_root,
+                script=script,
+                payload=payload,
+                response_cls=_PrepareWriteResponse,
+            )
+            if not parsed.ok or parsed.resolved_path is None:
+                raise _raise_helper_error(parsed.error_code)
+            await client.files.write_files(
+                [WriteEntry(path=parsed.resolved_path, data=content)]
+            )
+        except SandboxException as exc:
+            raise map_sdk_exception(exc) from exc
+        finally:
+            await client.close()
 
     async def read_text_slice(
         self,
         handle: SandboxHandle,
         request: SandboxReadSliceRequest,
     ) -> SandboxReadSliceResult:
-        argv = build_read_slice_argv(
+        script, payload = build_read_slice_helper(
             workspace_root=request.workspace_root,
             path=request.path,
             offset=request.offset,
             limit=request.limit,
             max_bytes=request.max_bytes,
         )
-        parsed = await self._run_helper_json(handle, argv, _ReadSliceResponse)
+        parsed = await self._run_helper_json(handle, script, payload, _ReadSliceResponse)
         if not parsed.ok:
             raise _raise_helper_error(parsed.error_code)
         return SandboxReadSliceResult(
@@ -711,13 +732,13 @@ class OpenSandboxProvider:
         handle: SandboxHandle,
         request: SandboxGlobRequest,
     ) -> SandboxGlobResult:
-        argv = build_glob_argv(
+        script, payload = build_glob_helper(
             workspace_root=request.workspace_root,
             base_path=request.base_path,
             pattern=request.pattern,
             max_results=request.max_results,
         )
-        parsed = await self._run_helper_json(handle, argv, _GlobResponse)
+        parsed = await self._run_helper_json(handle, script, payload, _GlobResponse)
         if not parsed.ok:
             raise _raise_helper_error(parsed.error_code)
         return SandboxGlobResult(
@@ -739,7 +760,7 @@ class OpenSandboxProvider:
         handle: SandboxHandle,
         request: SandboxGrepRequest,
     ) -> SandboxGrepResult:
-        argv = build_grep_argv(
+        script, payload = build_grep_helper(
             workspace_root=request.workspace_root,
             target_path=request.target_path,
             pattern=request.pattern,
@@ -747,7 +768,7 @@ class OpenSandboxProvider:
             case_sensitive=request.case_sensitive,
             max_results=request.max_results,
         )
-        parsed = await self._run_helper_json(handle, argv, _GrepResponse)
+        parsed = await self._run_helper_json(handle, script, payload, _GrepResponse)
         if not parsed.ok:
             raise _raise_helper_error(parsed.error_code)
         return SandboxGrepResult(
@@ -776,22 +797,43 @@ class OpenSandboxProvider:
     async def _run_helper_json[ResponseT: _HelperBaseResponse](
         self,
         handle: SandboxHandle,
-        argv: list[str],
+        script: str,
+        payload: str,
         response_cls: type[ResponseT],
     ) -> ResponseT:
         client = await self._connect_client(handle.external_sandbox_id)
         try:
+            return await self._run_helper_json_with_client(
+                client,
+                workspace_root=handle.workspace_root,
+                script=script,
+                payload=payload,
+                response_cls=response_cls,
+            )
+        finally:
+            await client.close()
+
+    async def _run_helper_json_with_client[ResponseT: _HelperBaseResponse](
+        self,
+        client: OpenSandboxClient,
+        *,
+        workspace_root: str,
+        script: str,
+        payload: str,
+        response_cls: type[ResponseT],
+    ) -> ResponseT:
+        command = f"python3 -c {shlex.quote(script)}"
+        try:
             execution = await client.commands.run(
-                argv,
+                command,
                 opts=RunCommandOpts(
-                    working_directory=handle.workspace_root,
+                    working_directory=workspace_root,
                     timeout=timedelta(seconds=_HELPER_TIMEOUT_SECONDS),
+                    envs={"MERA_HELPER_PAYLOAD": payload},
                 ),
             )
         except SandboxException as exc:
             raise map_sdk_exception(exc) from exc
-        finally:
-            await client.close()
 
         stdout, _ = _collect_logs(execution)
         if _extract_exit_code(execution) != 0 or not stdout.strip():

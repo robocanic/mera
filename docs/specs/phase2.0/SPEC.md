@@ -1,6 +1,6 @@
 # 麦芽（Mera） Phase 2.0：沙箱接入工程规范
 
-> 状态：Accepted（2026-12-06，已完成设计审阅与 OpenSandbox 1.3.0 SDK Spike 冻结）
+> 状态：Completed（2026-12-06，P01–P05、全仓自动化门禁与本地 OpenSandbox Docker 实机冒烟全部通过）
 > 规范版本：1.0
 > 适用阶段：Phase 2.0 — 可执行代码的隔离环境（沙箱抽象与 OpenSandbox 落地）
 > 分支：`feature/phase2.0`

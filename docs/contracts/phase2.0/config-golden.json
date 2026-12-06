@@ -31,7 +31,8 @@
       "domain": "localhost:8080",
       "protocol": "http",
       "api_key": null,
-      "request_timeout_seconds": 30
+      "request_timeout_seconds": 30,
+      "use_server_proxy": false
     }
   },
   "production_guards": {

@@ -38,6 +38,33 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  opensandbox:
+    image: ${MERA_OPENSANDBOX_IMAGE:-sandbox-registry.cn-zhangjiakou.cr.aliyuncs.com/opensandbox/server:latest}
+    environment:
+      SANDBOX_CONFIG_PATH: /etc/opensandbox/config.toml
+      OPENSANDBOX_INSECURE_SERVER: "YES"
+    ports:
+      - "${MERA_OPENSANDBOX_PORT:-8080}:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./ops/opensandbox/sandbox.local.toml:/etc/opensandbox/config.toml:ro
+      - mera_opensandbox_data:/var/lib/opensandbox
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
   app:
     build:
       context: .
@@ -88,3 +115,4 @@ services:
 volumes:
   mera_postgres_data:
   mera_redis_data:
+  mera_opensandbox_data:

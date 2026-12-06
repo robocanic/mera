@@ -483,6 +483,7 @@ class OpenSandboxConnectionSettings(_SettingsGroup):
     protocol: Literal["http", "https"] = "http"
     api_key: SecretStr | None = None
     request_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+    use_server_proxy: bool = False
 
 
 class SandboxSettings(_SettingsGroup):

@@ -122,3 +122,4 @@ sandbox:
     protocol: http
     api_key: null
     request_timeout_seconds: 30
+    use_server_proxy: false

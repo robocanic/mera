@@ -125,7 +125,7 @@ Phase 1.2 不提供通用浏览器、JavaScript 执行、认证请求、任意�
 
 #### Phase 2.0：沙箱接入（E2B / OpenSandbox）
 
-> 状态：已实现并完成自动化门禁验收（2026-12-06，P01–P05 全部通过；待本地 OpenSandbox Server 实机冒烟确认）
+> 状态：已完成（2026-12-06，P01–P05、全仓自动化门禁与本地 Docker OpenSandbox 实机冒烟全部通过）
 >
 > SPEC：[Phase 2.0 SPEC](../specs/phase2.0/SPEC.md)
 >

@@ -1,6 +1,6 @@
 # Phase 2.0 计划总览：可执行代码的隔离环境（沙箱抽象与 OpenSandbox 落地）
 
-> 状态：Implemented（自动化门禁全部通过；待本地 `opensandbox-server` 实机冒烟验收后标记 Completed）
+> 状态：Completed（2026-12-06，P01–P05、全仓自动化门禁与本地 Docker OpenSandbox 实机冒烟均已验收通过）
 > 分支：`feature/phase2.0`
 > 事实来源：
 > - SPEC：[Phase 2.0 SPEC](../../specs/phase2.0/SPEC.md)
@@ -46,4 +46,4 @@ pnpm --dir frontend build
 - `pnpm --dir frontend test`：PASS（24 test files, 168 passed）
 - `pnpm --dir frontend build`：PASS（built in 499ms）
 - 架构核查：`opensandbox` SDK 仅在 `backend/app/sandbox/opensandbox.py` 中导入；全库零物理外键。
-- 待补齐项（DoD #6）：启动本地 `opensandbox-server`（Docker runtime）并开启 `sandbox.enabled: true` 后做一次实机对话冒烟验收。
+- 真实 OpenSandbox 本地 Docker 冒烟（DoD #6）：PASS（通过 `docker compose up -d opensandbox` 启动阿里云镜像 `sandbox-registry.cn-zhangjiakou.cr.aliyuncs.com/opensandbox/server:latest` + `ops/opensandbox/sandbox.local.toml`，实测 `OpenSandboxProvider` 完成 `create` → `connect` → `write_file_bytes` → `exec_command` → `read_text_slice` → `glob_files` → `grep_files` → symlink `/etc` 逃逸拦截 → `renew` → `destroy` → 销毁后 `connect() == None`）。

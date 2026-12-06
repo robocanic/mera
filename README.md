@@ -175,14 +175,20 @@ allow_all_public_hosts: true
 
 默认配置不会启用沙箱工具（`sandbox.enabled: false`）。启用后，Agent 将获得 6 个工作区工具（`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`grep`），每个对话按需创建独立隔离容器，工作目录固定为 `/workspace`。
 
-本地通过 Docker 启动 OpenSandbox Server：
+本地通过 Docker Compose 一键启动 OpenSandbox Server（默认使用阿里云镜像源，配置文件位于 `ops/opensandbox/sandbox.local.toml`）：
 
 ```bash
-uvx opensandbox-server init-config ~/.sandbox.toml --example docker
-uvx opensandbox-server
+docker compose up -d postgres redis opensandbox
+docker compose ps
 ```
 
-在 `backend/config.yaml` 中启用沙箱：
+检查 OpenSandbox Server 健康状态：
+
+```bash
+curl http://127.0.0.1:8080/health
+```
+
+在 `backend/config.yaml` 中启用沙箱（若后端运行在 `compose.yaml` 的 `app` 容器中，请将 `domain` 设为 `opensandbox:8080`）：
 
 ```yaml
 sandbox:
