@@ -398,12 +398,6 @@ class SandboxService:
             waiting_on_creating = False
 
             async with session_scope(self._session_factory) as session:
-                conversation = await ConversationRepository(session).get_normal_for_user(
-                    user_id, conversation_id
-                )
-                if conversation is None:
-                    raise SandboxError(SandboxErrorCode.SANDBOX_UNAVAILABLE)
-
                 repo = SandboxRepository(session)
                 current = await repo.get_current_slot(
                     user_id=user_id, conversation_id=conversation_id
@@ -435,6 +429,13 @@ class SandboxService:
                 if current is None and active_record is None and not waiting_on_creating:
                     user = await UserRepository(session).lock_normal_by_id(user_id)
                     if user is None:
+                        raise SandboxError(SandboxErrorCode.SANDBOX_UNAVAILABLE)
+                    # Validate logical FK & serialize against concurrent conversation delete
+                    # only on the cold create path (active slots are destroyed atomically on delete).
+                    conversation = await ConversationRepository(session).get_normal_for_user(
+                        user_id, conversation_id
+                    )
+                    if conversation is None:
                         raise SandboxError(SandboxErrorCode.SANDBOX_UNAVAILABLE)
                     # Re-check after locking user to avoid race with peer worker.
                     recheck = await repo.get_current_slot(
