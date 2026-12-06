@@ -18,6 +18,8 @@ from backend.app.db import (
 from backend.app.sandbox.contracts import (
     SandboxError,
     SandboxErrorCode,
+    SandboxGoneError,
+    SandboxHandle,
     SandboxStatus,
 )
 from backend.app.sandbox.service import SandboxService
@@ -347,5 +349,119 @@ async def test_edit_file_semantics_and_reaper_cleanup(
                 )
             ).scalars().all()
             assert rows == [SandboxStatus.DESTROYED.value]
+    finally:
+        await service.aclose()
+
+
+async def test_throttle_skips_db_write_within_window_and_renews_on_continuous_calls(
+    session_factory: AsyncSessionFactory,
+) -> None:
+    user_id, conv_ids = await _seed_user_convs(session_factory, count=1)
+    conv_id = conv_ids[0]
+    t0 = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
+    clock = _MutableClock(t0)
+    provider = FakeSandboxProvider(clock=clock.now)
+    service = SandboxService(
+        session_factory=session_factory,
+        provider=provider,
+        settings=SandboxSettings(enabled=True, idle_ttl_seconds=1800),
+        worker_id="worker-throttle",
+        now_fn=clock.now,
+    )
+
+    try:
+        await service.write_file(
+            user_id=user_id, conversation_id=conv_id, path="notes.txt", content="hello"
+        )
+        # Continuous calls every 15s inside the 60s window must neither renew nor rewrite DB.
+        for _ in range(3):
+            clock.advance(timedelta(seconds=15))
+            await service.read_file(
+                user_id=user_id, conversation_id=conv_id, path="notes.txt", offset=1, limit=10
+            )
+
+        assert provider.renewed_ids == []
+        async with session_scope(session_factory) as session:
+            slot = await SandboxRepository(session).get_current_slot(
+                user_id=user_id, conversation_id=conv_id
+            )
+            assert slot is not None
+            assert slot.last_used_at == t0
+            assert slot.expires_at == t0 + timedelta(seconds=1800)
+
+        # At t0 + 60s, renew + DB touch fires once despite continuous calls.
+        clock.advance(timedelta(seconds=15))
+        await service.read_file(
+            user_id=user_id, conversation_id=conv_id, path="notes.txt", offset=1, limit=10
+        )
+        assert len(provider.renewed_ids) == 1
+        async with session_scope(session_factory) as session:
+            slot = await SandboxRepository(session).get_current_slot(
+                user_id=user_id, conversation_id=conv_id
+            )
+            assert slot is not None
+            assert slot.last_used_at == t0 + timedelta(seconds=60)
+            assert slot.expires_at == t0 + timedelta(seconds=1860)
+    finally:
+        await service.aclose()
+
+
+async def test_cached_handle_gone_mid_operation_triggers_auto_reset(
+    session_factory: AsyncSessionFactory,
+) -> None:
+    user_id, conv_ids = await _seed_user_convs(session_factory, count=1)
+    conv_id = conv_ids[0]
+    clock = _MutableClock(datetime(2026, 12, 6, 10, 0, tzinfo=UTC))
+
+    class _StaleOnceProvider(FakeSandboxProvider):
+        def __init__(self) -> None:
+            super().__init__(clock=clock.now)
+            self.fail_next_write_as_gone = False
+
+        async def write_file_bytes(
+            self, handle: SandboxHandle, path: str, content: bytes
+        ) -> None:
+            if self.fail_next_write_as_gone:
+                self.fail_next_write_as_gone = False
+                self.live_sandboxes.pop(handle.external_sandbox_id, None)
+                raise SandboxGoneError()
+            await super().write_file_bytes(handle, path, content)
+
+    provider = _StaleOnceProvider()
+    service = SandboxService(
+        session_factory=session_factory,
+        provider=provider,
+        settings=SandboxSettings(enabled=True),
+        worker_id="worker-gone",
+        now_fn=clock.now,
+    )
+
+    try:
+        first = await service.write_file(
+            user_id=user_id, conversation_id=conv_id, path="a.txt", content="v1"
+        )
+        assert first.sandbox_reset is False
+        first_id = next(iter(provider.live_sandboxes.keys()))
+
+        # Simulate connect() returning a cached handle whose remote container died.
+        provider.fail_next_write_as_gone = True
+        second = await service.write_file(
+            user_id=user_id, conversation_id=conv_id, path="b.txt", content="v2"
+        )
+        assert second.sandbox_reset is True
+        second_id = next(iter(provider.live_sandboxes.keys()))
+        assert second_id != first_id
+
+        async with session_scope(session_factory) as session:
+            rows = (
+                await session.execute(
+                    text(
+                        "SELECT sandbox_status FROM sandboxes "
+                        "WHERE conversation_id = :cid ORDER BY id ASC"
+                    ),
+                    {"cid": conv_id},
+                )
+            ).scalars().all()
+            assert rows == [SandboxStatus.DESTROYED.value, SandboxStatus.ACTIVE.value]
     finally:
         await service.aclose()

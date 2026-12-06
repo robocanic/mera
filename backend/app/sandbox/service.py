@@ -26,6 +26,7 @@ from backend.app.sandbox.contracts import (
     SandboxExecResult,
     SandboxGlobRequest,
     SandboxGlobResult,
+    SandboxGoneError,
     SandboxGrepRequest,
     SandboxGrepResult,
     SandboxHandle,
@@ -132,12 +133,12 @@ class SandboxService:
             timeout_seconds=effective_timeout,
             max_output_bytes=self._settings.limits.exec_max_output_bytes,
         )
-        acquired = await self._acquire_sandbox(user_id=user_id, conversation_id=conversation_id)
-        result = await self._run_with_touch(
-            acquired,
-            lambda handle: self._provider.exec_command(handle, request),
+        result, sandbox_reset = await self._execute_in_sandbox(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            operation=lambda handle: self._provider.exec_command(handle, request),
         )
-        return ExecOutcome(result=result, sandbox_reset=acquired.sandbox_reset)
+        return ExecOutcome(result=result, sandbox_reset=sandbox_reset)
 
     async def read_file(
         self,
@@ -157,12 +158,12 @@ class SandboxService:
             limit=clamped_limit,
             max_bytes=self._settings.limits.read_max_bytes,
         )
-        acquired = await self._acquire_sandbox(user_id=user_id, conversation_id=conversation_id)
-        result = await self._run_with_touch(
-            acquired,
-            lambda handle: self._provider.read_text_slice(handle, request),
+        result, sandbox_reset = await self._execute_in_sandbox(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            operation=lambda handle: self._provider.read_text_slice(handle, request),
         )
-        return ReadFileOutcome(result=result, sandbox_reset=acquired.sandbox_reset)
+        return ReadFileOutcome(result=result, sandbox_reset=sandbox_reset)
 
     async def write_file(
         self,
@@ -176,17 +177,17 @@ class SandboxService:
         encoded = content.encode("utf-8")
         if len(encoded) > self._settings.limits.write_max_bytes:
             raise SandboxError(SandboxErrorCode.FILE_TOO_LARGE)
-        acquired = await self._acquire_sandbox(user_id=user_id, conversation_id=conversation_id)
-        await self._run_with_touch(
-            acquired,
-            lambda handle: self._provider.write_file_bytes(handle, resolved_path, encoded),
+        _, sandbox_reset = await self._execute_in_sandbox(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            operation=lambda handle: self._provider.write_file_bytes(handle, resolved_path, encoded),
         )
         return WriteFileOutcome(
             path=to_workspace_relative(
                 resolved_path, workspace_root=self._settings.workspace_root
             ),
             bytes_written=len(encoded),
-            sandbox_reset=acquired.sandbox_reset,
+            sandbox_reset=sandbox_reset,
         )
 
     async def edit_file(
@@ -202,7 +203,6 @@ class SandboxService:
         if old_string == new_string:
             raise SandboxError(SandboxErrorCode.EDIT_NO_CHANGE)
         resolved_path = resolve_workspace_path(path, workspace_root=self._settings.workspace_root)
-        acquired = await self._acquire_sandbox(user_id=user_id, conversation_id=conversation_id)
 
         async def _apply_edit(handle: SandboxHandle) -> int:
             raw = await self._provider.read_file_bytes(
@@ -238,13 +238,17 @@ class SandboxService:
             await self._provider.write_file_bytes(handle, resolved_path, encoded)
             return occurrences if replace_all else 1
 
-        replacements = await self._run_with_touch(acquired, _apply_edit)
+        replacements, sandbox_reset = await self._execute_in_sandbox(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            operation=_apply_edit,
+        )
         return EditFileOutcome(
             path=to_workspace_relative(
                 resolved_path, workspace_root=self._settings.workspace_root
             ),
             replacements=replacements,
-            sandbox_reset=acquired.sandbox_reset,
+            sandbox_reset=sandbox_reset,
         )
 
     async def glob(
@@ -264,12 +268,12 @@ class SandboxService:
             workspace_root=self._settings.workspace_root,
             max_results=self._settings.limits.glob_max_results,
         )
-        acquired = await self._acquire_sandbox(user_id=user_id, conversation_id=conversation_id)
-        result = await self._run_with_touch(
-            acquired,
-            lambda handle: self._provider.glob_files(handle, request),
+        result, sandbox_reset = await self._execute_in_sandbox(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            operation=lambda handle: self._provider.glob_files(handle, request),
         )
-        return GlobOutcome(result=result, sandbox_reset=acquired.sandbox_reset)
+        return GlobOutcome(result=result, sandbox_reset=sandbox_reset)
 
     async def grep(
         self,
@@ -296,12 +300,12 @@ class SandboxService:
             case_sensitive=case_sensitive,
             max_results=clamped_max,
         )
-        acquired = await self._acquire_sandbox(user_id=user_id, conversation_id=conversation_id)
-        result = await self._run_with_touch(
-            acquired,
-            lambda handle: self._provider.grep_files(handle, request),
+        result, sandbox_reset = await self._execute_in_sandbox(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            operation=lambda handle: self._provider.grep_files(handle, request),
         )
-        return GrepOutcome(result=result, sandbox_reset=acquired.sandbox_reset)
+        return GrepOutcome(result=result, sandbox_reset=sandbox_reset)
 
     def schedule_destroy(
         self,
@@ -577,14 +581,36 @@ class SandboxService:
             sandbox_reset=sandbox_reset,
         )
 
-    async def _run_with_touch[T](
+    async def _execute_in_sandbox[T](
         self,
-        acquired: _AcquiredSandbox,
+        *,
+        user_id: int,
+        conversation_id: int,
         operation: Callable[[SandboxHandle], Awaitable[T]],
-    ) -> T:
-        result = await operation(acquired.handle)
-        await self._maybe_renew_and_touch(acquired)
-        return result
+    ) -> tuple[T, bool]:
+        reset_observed = False
+        for attempt in range(2):
+            acquired = await self._acquire_sandbox(
+                user_id=user_id,
+                conversation_id=conversation_id,
+            )
+            if acquired.sandbox_reset:
+                reset_observed = True
+            try:
+                result = await operation(acquired.handle)
+            except SandboxGoneError:
+                if attempt > 0:
+                    raise
+                # Cached remote handle vanished between acquire and execution; recreate once.
+                async with session_scope(self._session_factory) as session:
+                    await SandboxRepository(session).mark_destroyed(
+                        acquired.record.id, now=self._now()
+                    )
+                reset_observed = True
+                continue
+            await self._maybe_renew_and_touch(acquired)
+            return result, reset_observed
+        raise SandboxError(SandboxErrorCode.SANDBOX_UNAVAILABLE)
 
     async def _maybe_renew_and_touch(self, acquired: _AcquiredSandbox) -> None:
         now = self._now()
@@ -599,18 +625,21 @@ class SandboxService:
         ):
             should_renew = True
 
+        if not should_renew:
+            # Within the 60s throttle window: skip both remote renew and DB write.
+            return
+
         new_expires_at: datetime | None = None
-        if should_renew:
-            try:
-                new_expires_at = await self._provider.renew(
-                    acquired.handle, self._settings.idle_ttl_seconds
-                )
-            except Exception as exc:
-                _LOGGER.warning(
-                    "Sandbox TTL renew failed (sandbox_row_id=%s, exception_type=%s)",
-                    record.id,
-                    type(exc).__name__,
-                )
+        try:
+            new_expires_at = await self._provider.renew(
+                acquired.handle, self._settings.idle_ttl_seconds
+            )
+        except Exception as exc:
+            _LOGGER.warning(
+                "Sandbox TTL renew failed (sandbox_row_id=%s, exception_type=%s)",
+                record.id,
+                type(exc).__name__,
+            )
 
         async with session_scope(self._session_factory) as session:
             repo = SandboxRepository(session)

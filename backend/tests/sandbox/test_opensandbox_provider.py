@@ -6,18 +6,25 @@ import json
 import os
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from backend.app.common.config import OpenSandboxConnectionSettings
 from backend.app.sandbox.contracts import (
     SandboxCommandTimeoutError,
+    SandboxCreateSpec,
     SandboxError,
     SandboxErrorCode,
+    SandboxExecRequest,
+    SandboxGoneError,
     SandboxNetworkPolicy,
 )
 from backend.app.sandbox.opensandbox import (
+    OpenSandboxClient,
     OpenSandboxProvider,
+    SandboxManager,
     build_glob_helper,
     build_grep_helper,
     build_network_policy,
@@ -202,3 +209,160 @@ async def test_opensandbox_provider_aclose_only_closes_local_transport() -> None
     provider = OpenSandboxProvider(OpenSandboxConnectionSettings())
     await provider.aclose()
     await provider.aclose()
+
+
+@pytest.mark.asyncio
+async def test_opensandbox_provider_caches_client_and_detects_gone_container(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connect_calls = 0
+    manager_create_calls = 0
+    killed_ids: list[str] = []
+
+    class _FakeCommands:
+        def __init__(self) -> None:
+            self.fail_with: Exception | None = None
+            self.run_count = 0
+
+        async def run(self, command: str, *, opts: object = None) -> SimpleNamespace:
+            _ = (command, opts)
+            self.run_count += 1
+            if self.fail_with is not None:
+                exc = self.fail_with
+                self.fail_with = None
+                raise exc
+            return SimpleNamespace(
+                logs=SimpleNamespace(
+                    stdout=[SimpleNamespace(text="ok\n")],
+                    stderr=[],
+                ),
+                exit_code=0,
+                error=None,
+                complete=SimpleNamespace(execution_time_in_millis=5),
+            )
+
+    class _FakeClient:
+        def __init__(self, sandbox_id: str) -> None:
+            self.id = sandbox_id
+            self.commands = _FakeCommands()
+            self.renew_calls = 0
+            self.closed = False
+
+        async def renew(self, ttl: timedelta) -> SimpleNamespace:
+            self.renew_calls += 1
+            return SimpleNamespace(expires_at=datetime(2026, 12, 6, 11, 0, tzinfo=UTC) + ttl)
+
+        async def close(self) -> None:
+            self.closed = True
+
+    fake_client = _FakeClient("sbx-cached-1")
+    connect_probe_result: Exception | _FakeClient = fake_client
+
+    async def _fake_create(**kwargs: object) -> _FakeClient:
+        _ = kwargs
+        return fake_client
+
+    async def _fake_connect(
+        sandbox_id: str,
+        *,
+        connection_config: object = None,
+        connect_timeout: object = None,
+    ) -> _FakeClient:
+        nonlocal connect_calls
+        _ = (sandbox_id, connection_config, connect_timeout)
+        connect_calls += 1
+        if isinstance(connect_probe_result, Exception):
+            raise connect_probe_result
+        return connect_probe_result
+
+    class _FakeManager:
+        async def kill_sandbox(self, sandbox_id: str) -> None:
+            killed_ids.append(sandbox_id)
+
+        async def close(self) -> None:
+            return None
+
+    async def _fake_manager_create(*, connection_config: object = None) -> _FakeManager:
+        nonlocal manager_create_calls
+        _ = connection_config
+        manager_create_calls += 1
+        return _FakeManager()
+
+    monkeypatch.setattr(OpenSandboxClient, "create", staticmethod(_fake_create))
+    monkeypatch.setattr(OpenSandboxClient, "connect", staticmethod(_fake_connect))
+    monkeypatch.setattr(SandboxManager, "create", staticmethod(_fake_manager_create))
+
+    provider = OpenSandboxProvider(OpenSandboxConnectionSettings())
+    try:
+        spec = SandboxCreateSpec(
+            image="python:3.12-slim",
+            workspace_root="/workspace",
+            ttl_seconds=1800,
+            ready_timeout_seconds=60,
+            cpu="1000m",
+            memory="512Mi",
+            network_policy=SandboxNetworkPolicy(egress_mode="deny_all"),
+        )
+        handle = await provider.create(spec)
+        assert fake_client.closed is False
+
+        # Warm path: connect + exec + renew all reuse cached client with 0 SDK connect() calls.
+        reconnected = await provider.connect(handle.external_sandbox_id)
+        assert reconnected == handle
+        exec_res = await provider.exec_command(
+            handle,
+            SandboxExecRequest(
+                command="echo ok",
+                cwd="/workspace",
+                timeout_seconds=10,
+                max_output_bytes=4096,
+            ),
+        )
+        assert exec_res.stdout == "ok\n"
+        renewed_until = await provider.renew(handle, 1800)
+        assert renewed_until.tzinfo is UTC
+        assert connect_calls == 0
+        assert fake_client.renew_calls == 1
+        assert manager_create_calls == 0
+
+        # Command timeout must NOT evict the cached client.
+        fake_client.commands.fail_with = SandboxTimeoutException("cmd timed out")
+        with pytest.raises(SandboxCommandTimeoutError):
+            await provider.exec_command(
+                handle,
+                SandboxExecRequest(
+                    command="sleep 99",
+                    cwd="/workspace",
+                    timeout_seconds=1,
+                    max_output_bytes=4096,
+                ),
+            )
+        assert await provider.connect(handle.external_sandbox_id) == handle
+        assert connect_calls == 0
+
+        # Connection failure + 404 probe must evict cache and raise SandboxGoneError.
+        fake_client.commands.fail_with = SandboxConnectionException("connection refused")
+        connect_probe_result = SandboxApiException("not found", status_code=404)
+        with pytest.raises(SandboxGoneError):
+            await provider.exec_command(
+                handle,
+                SandboxExecRequest(
+                    command="echo dead",
+                    cwd="/workspace",
+                    timeout_seconds=10,
+                    max_output_bytes=4096,
+                ),
+            )
+        assert connect_calls == 1
+
+        # Re-cache via connect, then destroy() must evict cache so next connect() probes server.
+        connect_probe_result = fake_client
+        assert await provider.connect(handle.external_sandbox_id) == handle
+        assert connect_calls == 2
+        await provider.destroy(handle.external_sandbox_id)
+        assert killed_ids == ["sbx-cached-1"]
+        connect_probe_result = SandboxApiException("not found", status_code=404)
+        assert await provider.connect(handle.external_sandbox_id) is None
+        assert connect_calls == 3
+    finally:
+        await provider.aclose()

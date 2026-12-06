@@ -7,8 +7,9 @@ import json
 import logging
 import shlex
 import time
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, NoReturn
 
 import httpx
 from backend.app.common.config import OpenSandboxConnectionSettings
@@ -22,6 +23,7 @@ from backend.app.sandbox.contracts import (
     SandboxFileMatch,
     SandboxGlobRequest,
     SandboxGlobResult,
+    SandboxGoneError,
     SandboxGrepMatch,
     SandboxGrepRequest,
     SandboxGrepResult,
@@ -49,6 +51,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 _LOGGER = logging.getLogger(__name__)
 _HELPER_TIMEOUT_SECONDS = 30
 _MAX_GREP_LINE_CHARS = 500
+_MAX_CACHED_CLIENTS = 256
 
 # In-container parameterized helper scripts.
 # All untrusted arguments travel in MERA_HELPER_PAYLOAD (env var) rather than shell syntax,
@@ -497,6 +500,7 @@ class OpenSandboxProvider:
                 keepalive_expiry=30.0,
             )
         )
+        self._client_cache: OrderedDict[str, OpenSandboxClient] = OrderedDict()
         self._closed = False
 
     @property
@@ -548,10 +552,10 @@ class OpenSandboxProvider:
                 await client.kill()
             except Exception:
                 _LOGGER.warning("Failed to kill partially initialized OpenSandbox")
-            raise map_sdk_exception(exc) from exc
-        finally:
             await client.close()
+            raise map_sdk_exception(exc) from exc
 
+        self._cache_client(sandbox_id, client)
         return SandboxHandle(
             provider=self.provider_name,
             external_sandbox_id=sandbox_id,
@@ -564,20 +568,10 @@ class OpenSandboxProvider:
         *,
         workspace_root: str = "/workspace",
     ) -> SandboxHandle | None:
-        try:
-            client = await OpenSandboxClient.connect(
-                external_sandbox_id,
-                connection_config=self._connection_config(),
-                connect_timeout=timedelta(seconds=self._settings.request_timeout_seconds),
-            )
-        except Exception as exc:
-            if _is_not_found_sdk_error(exc):
+        if self._get_cached_client(external_sandbox_id) is None:
+            client = await self._probe_connect_uncached(external_sandbox_id)
+            if client is None:
                 return None
-            _LOGGER.warning(
-                "OpenSandbox connect failed (exception_type=%s)", type(exc).__name__
-            )
-            raise map_sdk_exception(exc) from exc
-        await client.close()
         return SandboxHandle(
             provider=self.provider_name,
             external_sandbox_id=external_sandbox_id,
@@ -585,21 +579,32 @@ class OpenSandboxProvider:
         )
 
     async def renew(self, handle: SandboxHandle, ttl_seconds: int) -> datetime:
-        manager = await SandboxManager.create(connection_config=self._connection_config())
-        try:
-            response = await manager.renew_sandbox(
-                handle.external_sandbox_id, timedelta(seconds=ttl_seconds)
-            )
-            expires_at = response.expires_at
-            if expires_at.tzinfo is None:
-                return expires_at.replace(tzinfo=UTC)
-            return expires_at
-        except SandboxException as exc:
-            raise map_sdk_exception(exc) from exc
-        finally:
-            await manager.close()
+        cached = self._get_cached_client(handle.external_sandbox_id)
+        if cached is not None:
+            try:
+                response = await cached.renew(timedelta(seconds=ttl_seconds))
+            except SandboxException as exc:
+                if _is_not_found_sdk_error(exc):
+                    self._evict_cached_client(handle.external_sandbox_id)
+                raise map_sdk_exception(exc) from exc
+        else:
+            manager = await SandboxManager.create(connection_config=self._connection_config())
+            try:
+                response = await manager.renew_sandbox(
+                    handle.external_sandbox_id, timedelta(seconds=ttl_seconds)
+                )
+            except SandboxException as exc:
+                raise map_sdk_exception(exc) from exc
+            finally:
+                await manager.close()
+
+        expires_at = response.expires_at
+        if expires_at.tzinfo is None:
+            return expires_at.replace(tzinfo=UTC)
+        return expires_at
 
     async def destroy(self, external_sandbox_id: str) -> None:
+        self._evict_cached_client(external_sandbox_id)
         manager = await SandboxManager.create(connection_config=self._connection_config())
         try:
             await manager.kill_sandbox(external_sandbox_id)
@@ -614,6 +619,7 @@ class OpenSandboxProvider:
         if self._closed:
             return
         self._closed = True
+        self._client_cache.clear()
         await self._transport.aclose()
 
     async def exec_command(
@@ -622,7 +628,7 @@ class OpenSandboxProvider:
         request: SandboxExecRequest,
     ) -> SandboxExecResult:
         started = time.monotonic()
-        client = await self._connect_client(handle.external_sandbox_id)
+        client, from_cache = await self._acquire_client(handle.external_sandbox_id)
         try:
             execution = await client.commands.run(
                 f"exec </dev/null\n{request.command}",
@@ -636,9 +642,11 @@ class OpenSandboxProvider:
             duration_ms = int((time.monotonic() - started) * 1000)
             raise SandboxCommandTimeoutError(duration_ms=duration_ms) from exc
         except SandboxException as exc:
-            raise map_sdk_exception(exc) from exc
-        finally:
-            await client.close()
+            await self._handle_operation_error(
+                handle.external_sandbox_id,
+                exc,
+                from_cache=from_cache,
+            )
 
         duration_ms = (
             execution.complete.execution_time_in_millis
@@ -684,7 +692,7 @@ class OpenSandboxProvider:
             workspace_root=handle.workspace_root,
             path=path,
         )
-        client = await self._connect_client(handle.external_sandbox_id)
+        client, from_cache = await self._acquire_client(handle.external_sandbox_id)
         try:
             parsed = await self._run_helper_json_with_client(
                 client,
@@ -699,9 +707,11 @@ class OpenSandboxProvider:
                 [WriteEntry(path=parsed.resolved_path, data=content)]
             )
         except SandboxException as exc:
-            raise map_sdk_exception(exc) from exc
-        finally:
-            await client.close()
+            await self._handle_operation_error(
+                handle.external_sandbox_id,
+                exc,
+                from_cache=from_cache,
+            )
 
     async def read_text_slice(
         self,
@@ -784,15 +794,68 @@ class OpenSandboxProvider:
             truncated=parsed.truncated,
         )
 
-    async def _connect_client(self, external_sandbox_id: str) -> OpenSandboxClient:
+    def _get_cached_client(self, external_sandbox_id: str) -> OpenSandboxClient | None:
+        client = self._client_cache.get(external_sandbox_id)
+        if client is not None:
+            self._client_cache.move_to_end(external_sandbox_id)
+        return client
+
+    def _cache_client(self, external_sandbox_id: str, client: OpenSandboxClient) -> None:
+        self._client_cache[external_sandbox_id] = client
+        self._client_cache.move_to_end(external_sandbox_id)
+        while len(self._client_cache) > _MAX_CACHED_CLIENTS:
+            self._client_cache.popitem(last=False)
+
+    def _evict_cached_client(self, external_sandbox_id: str) -> None:
+        self._client_cache.pop(external_sandbox_id, None)
+
+    async def _probe_connect_uncached(
+        self, external_sandbox_id: str
+    ) -> OpenSandboxClient | None:
         try:
-            return await OpenSandboxClient.connect(
+            client = await OpenSandboxClient.connect(
                 external_sandbox_id,
                 connection_config=self._connection_config(),
                 connect_timeout=timedelta(seconds=self._settings.request_timeout_seconds),
             )
-        except SandboxException as exc:
+        except Exception as exc:
+            if _is_not_found_sdk_error(exc):
+                return None
+            _LOGGER.warning(
+                "OpenSandbox connect failed (exception_type=%s)", type(exc).__name__
+            )
             raise map_sdk_exception(exc) from exc
+        self._cache_client(external_sandbox_id, client)
+        return client
+
+    async def _acquire_client(
+        self, external_sandbox_id: str
+    ) -> tuple[OpenSandboxClient, bool]:
+        cached = self._get_cached_client(external_sandbox_id)
+        if cached is not None:
+            return cached, True
+        client = await self._probe_connect_uncached(external_sandbox_id)
+        if client is None:
+            raise SandboxGoneError()
+        return client, False
+
+    async def _handle_operation_error(
+        self,
+        external_sandbox_id: str,
+        exc: SandboxException,
+        *,
+        from_cache: bool,
+    ) -> NoReturn:
+        if isinstance(exc, SandboxTimeoutException):
+            raise map_sdk_exception(exc) from exc
+        self._evict_cached_client(external_sandbox_id)
+        if _is_not_found_sdk_error(exc):
+            raise SandboxGoneError() from exc
+        if from_cache:
+            probe = await self._probe_connect_uncached(external_sandbox_id)
+            if probe is None:
+                raise SandboxGoneError() from exc
+        raise map_sdk_exception(exc) from exc
 
     async def _run_helper_json[ResponseT: _HelperBaseResponse](
         self,
@@ -801,7 +864,7 @@ class OpenSandboxProvider:
         payload: str,
         response_cls: type[ResponseT],
     ) -> ResponseT:
-        client = await self._connect_client(handle.external_sandbox_id)
+        client, from_cache = await self._acquire_client(handle.external_sandbox_id)
         try:
             return await self._run_helper_json_with_client(
                 client,
@@ -810,8 +873,12 @@ class OpenSandboxProvider:
                 payload=payload,
                 response_cls=response_cls,
             )
-        finally:
-            await client.close()
+        except SandboxException as exc:
+            await self._handle_operation_error(
+                handle.external_sandbox_id,
+                exc,
+                from_cache=from_cache,
+            )
 
     async def _run_helper_json_with_client[ResponseT: _HelperBaseResponse](
         self,
@@ -823,17 +890,14 @@ class OpenSandboxProvider:
         response_cls: type[ResponseT],
     ) -> ResponseT:
         command = f"python3 -c {shlex.quote(script)}"
-        try:
-            execution = await client.commands.run(
-                command,
-                opts=RunCommandOpts(
-                    working_directory=workspace_root,
-                    timeout=timedelta(seconds=_HELPER_TIMEOUT_SECONDS),
-                    envs={"MERA_HELPER_PAYLOAD": payload},
-                ),
-            )
-        except SandboxException as exc:
-            raise map_sdk_exception(exc) from exc
+        execution = await client.commands.run(
+            command,
+            opts=RunCommandOpts(
+                working_directory=workspace_root,
+                timeout=timedelta(seconds=_HELPER_TIMEOUT_SECONDS),
+                envs={"MERA_HELPER_PAYLOAD": payload},
+            ),
+        )
 
         stdout, _ = _collect_logs(execution)
         if _extract_exit_code(execution) != 0 or not stdout.strip():

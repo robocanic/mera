@@ -110,6 +110,13 @@ class SandboxCommandTimeoutError(SandboxError):
         self.duration_ms = duration_ms
 
 
+class SandboxGoneError(SandboxError):
+    """Raised when a previously connected/cached remote sandbox no longer exists."""
+
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(SandboxErrorCode.SANDBOX_UNAVAILABLE, message)
+
+
 class SandboxNetworkPolicy(SandboxModel):
     """Provider-neutral outbound network policy."""
 
