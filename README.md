@@ -171,6 +171,34 @@ allow_all_public_hosts: true
 
 这只会跳过 hostname 白名单，公网地址、端口、重定向、媒体类型和响应大小等安全校验仍然有效。staging 和 production 禁止启用该配置。
 
+## 启用代码沙箱（OpenSandbox）
+
+默认配置不会启用沙箱工具（`sandbox.enabled: false`）。启用后，Agent 将获得 6 个工作区工具（`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`grep`），每个对话按需创建独立隔离容器，工作目录固定为 `/workspace`。
+
+本地通过 Docker 启动 OpenSandbox Server：
+
+```bash
+uvx opensandbox-server init-config ~/.sandbox.toml --example docker
+uvx opensandbox-server
+```
+
+在 `backend/config.yaml` 中启用沙箱：
+
+```yaml
+sandbox:
+  enabled: true
+  provider: opensandbox
+  default_image: python:3.12-slim
+  network:
+    egress_mode: allow_public
+  opensandbox:
+    domain: localhost:8080
+    protocol: http
+    api_key: null
+```
+
+`staging` 与 `production` 环境强制禁止 `egress_mode: allow_public`（需改为 `deny_all` 或 `allowlist` + `allowed_domains`），并要求配置非占位的 `sandbox.opensandbox.api_key`。
+
 ## 常见问题
 
 ### 登录返回 `csrf_failed`

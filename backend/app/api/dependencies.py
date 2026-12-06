@@ -33,6 +33,7 @@ from backend.app.db import (
     UserRecord,
     read_only_scope,
 )
+from backend.app.sandbox.service import SandboxService
 from backend.app.schemas.common import EntityId
 from backend.app.services.authentication import (
     AuthenticatedSession,
@@ -147,7 +148,11 @@ def get_token_codec(request: Request) -> BaseTokenCodec:
 
 def get_conversation_service(request: Request) -> ConversationService:
     factory = cast(AsyncSessionFactory, request.app.state.session_factory)
-    return ConversationService(factory)
+    sandbox_service = getattr(request.app.state, "sandbox_service", None)
+    return ConversationService(
+        factory,
+        sandbox_service=sandbox_service if isinstance(sandbox_service, SandboxService) else None,
+    )
 
 
 def get_message_submission_service(request: Request) -> MessageSubmissionService:

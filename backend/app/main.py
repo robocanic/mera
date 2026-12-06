@@ -5,7 +5,7 @@ import contextlib
 import logging
 import os
 import socket
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import cast
 from uuid import uuid4
@@ -24,7 +24,11 @@ from backend.app.agent.providers import (
     resolve_stream_usage,
 )
 from backend.app.agent.runner import AgentRunner, BaseClock, SystemClock
-from backend.app.agent.tools import ToolRegistry, create_web_fetch_tool
+from backend.app.agent.tools import (
+    ToolRegistry,
+    create_sandbox_tools,
+    create_web_fetch_tool,
+)
 from backend.app.api import (
     RedisAgentEventSinkFactory,
     RepositoryConversationStreamAccess,
@@ -44,6 +48,9 @@ from backend.app.auth.sessions import HmacTokenCodec, RedisSessionStore
 from backend.app.common.config import Settings
 from backend.app.common.logging import configure_logging, shutdown_logging
 from backend.app.db import create_engine, create_session_factory
+from backend.app.sandbox.contracts import SandboxProvider
+from backend.app.sandbox.opensandbox import OpenSandboxProvider
+from backend.app.sandbox.service import SandboxService
 from backend.app.services import (
     ConversationStreamingService,
     LoopRecoveryService,
@@ -56,6 +63,15 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 _PHASE1_SYSTEM_PROMPT = "You are a helpful assistant."
+_SANDBOX_SYSTEM_PROMPT_ADDENDUM = (
+    "\n\nYou have access to an isolated per-conversation execution sandbox rooted at "
+    "/workspace via the bash, read_file, write_file, edit_file, glob, and grep tools. "
+    "Use write_file/edit_file for creating and editing files, read_file/glob/grep for "
+    "inspecting files, and bash for running scripts or generating deliverables (code, "
+    "documents, spreadsheets, data analysis). Keep all file paths inside /workspace. "
+    "The sandbox is ephemeral: if a tool returns sandbox_reset=true, previous files in "
+    "/workspace were cleared after expiration and must be recreated if still needed."
+)
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -95,6 +111,8 @@ class _ApplicationResources:
         recovery: LoopRecoveryService,
         password_hasher: BasePasswordHasher,
         lease_recovery_interval_seconds: float,
+        sandbox_service: SandboxService | None = None,
+        sandbox_reaper_interval_seconds: float | None = None,
     ) -> None:
         self.engine = engine
         self.redis = redis
@@ -103,6 +121,27 @@ class _ApplicationResources:
         self.recovery = recovery
         self.password_hasher = password_hasher
         self.lease_recovery_interval_seconds = lease_recovery_interval_seconds
+        self.sandbox_service = sandbox_service
+        self.sandbox_reaper_interval_seconds = sandbox_reaper_interval_seconds
+
+
+async def _periodic_sandbox_reaper(
+    sandbox_service: SandboxService,
+    *,
+    interval_seconds: float,
+) -> None:
+    """Periodically destroy expired sandboxes and clean up stale/destroying rows."""
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            await sandbox_service.reap_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _LOGGER.warning(
+                "Periodic sandbox reaper pass failed (exception_type=%s)",
+                type(exc).__name__,
+            )
 
 
 async def _periodic_lease_recovery(
@@ -129,6 +168,7 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Repair expired leases before readiness and close every resource safely on shutdown."""
     resources = cast(_ApplicationResources, app.state.resources)
     recovery_task: asyncio.Task[None] | None = None
+    sandbox_reaper_task: asyncio.Task[None] | None = None
     try:
         app.state.ready = False
         await resources.recovery.recover_all_users()
@@ -139,21 +179,40 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
             ),
             name="loop-lease-recovery",
         )
+        if (
+            resources.sandbox_service is not None
+            and resources.sandbox_reaper_interval_seconds is not None
+        ):
+            sandbox_reaper_task = asyncio.create_task(
+                _periodic_sandbox_reaper(
+                    resources.sandbox_service,
+                    interval_seconds=resources.sandbox_reaper_interval_seconds,
+                ),
+                name="sandbox-reaper",
+            )
         app.state.ready = True
         yield
     finally:
         app.state.ready = False
-        if recovery_task is not None:
-            recovery_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await recovery_task
-        for name, closer in (
+        for bg_task in (sandbox_reaper_task, recovery_task):
+            if bg_task is not None:
+                bg_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await bg_task
+        closers: list[tuple[str, Callable[[], Awaitable[None]]]] = [
             ("task_registry", resources.task_registry.shutdown),
-            ("password_hasher", resources.password_hasher.aclose),
-            ("sse_redis", resources.sse_redis.aclose),
-            ("redis", resources.redis.aclose),
-            ("engine", resources.engine.dispose),
-        ):
+        ]
+        if resources.sandbox_service is not None:
+            closers.append(("sandbox_service", resources.sandbox_service.aclose))
+        closers.extend(
+            [
+                ("password_hasher", resources.password_hasher.aclose),
+                ("sse_redis", resources.sse_redis.aclose),
+                ("redis", resources.redis.aclose),
+                ("engine", resources.engine.dispose),
+            ]
+        )
+        for name, closer in closers:
             try:
                 await closer()
             except Exception as exc:
@@ -172,6 +231,8 @@ def create_app(
     settings: Settings | None = None,
     *,
     agent_runtime: AgentRuntimeComponents | None = None,
+    provider_adapter: BaseChatModelAdapter | None = None,
+    sandbox_provider: SandboxProvider | None = None,
 ) -> FastAPI:
     """Create a fully wired app without opening external connections."""
     resolved_settings = settings or Settings.load()
@@ -205,7 +266,28 @@ def create_app(
         RedisSessionStore(redis, resolved_settings.auth, token_codec),
         token_codec,
     )
-    runtime = agent_runtime or _build_default_agent_runtime(resolved_settings)
+    sandbox_service: SandboxService | None = None
+    if resolved_settings.sandbox.enabled:
+        resolved_sandbox_provider = sandbox_provider or OpenSandboxProvider(
+            resolved_settings.sandbox.opensandbox
+        )
+        sandbox_service = SandboxService(
+            session_factory=session_factory,
+            provider=resolved_sandbox_provider,
+            settings=resolved_settings.sandbox,
+            worker_id=worker_id,
+        )
+
+    runtime = agent_runtime or _build_default_agent_runtime(
+        resolved_settings,
+        provider_adapter=provider_adapter,
+        sandbox_service=sandbox_service,
+    )
+    system_prompt = (
+        f"{_PHASE1_SYSTEM_PROMPT}{_SANDBOX_SYSTEM_PROMPT_ADDENDUM}"
+        if sandbox_service is not None
+        else _PHASE1_SYSTEM_PROMPT
+    )
     provider_config = _provider_config(resolved_settings)
     persistence = RepositoryMessagePersistence(
         session_factory,
@@ -227,7 +309,7 @@ def create_app(
         completion_id_factory=runtime.completion_id_factory,
         clock=runtime.clock,
         agent_factory=runtime.agent_factory,
-        system_prompt=_PHASE1_SYSTEM_PROMPT,
+        system_prompt=system_prompt,
         context_message_limit=resolved_settings.agent.messages.context_message_limit,
         max_model_calls=resolved_settings.agent.loop.max_model_calls_per_loop,
         max_tool_calls=resolved_settings.agent.loop.max_tool_calls_per_loop,
@@ -252,6 +334,7 @@ def create_app(
     app.state.logging_listener = logging_listener
     app.state.ready = False
     app.state.worker_id = worker_id
+    app.state.sandbox_service = sandbox_service
     app.state.resources = _ApplicationResources(
         engine=engine,
         redis=redis,
@@ -261,6 +344,12 @@ def create_app(
         password_hasher=password_hasher,
         lease_recovery_interval_seconds=(
             resolved_settings.agent.loop.lease_recovery_interval_seconds
+        ),
+        sandbox_service=sandbox_service,
+        sandbox_reaper_interval_seconds=(
+            float(resolved_settings.sandbox.reaper_interval_seconds)
+            if sandbox_service is not None
+            else None
         ),
     )
     configure_http_api(
@@ -290,12 +379,20 @@ def create_app(
     return app
 
 
-def _build_default_agent_runtime(settings: Settings) -> AgentRuntimeComponents:
-    registry = create_provider_registry()
-    provider_adapter = registry.resolve(
-        settings.llm.provider.value,
-        settings.llm.compatibility_profile.value,
-    )
+def _build_default_agent_runtime(
+    settings: Settings,
+    *,
+    provider_adapter: BaseChatModelAdapter | None = None,
+    sandbox_service: SandboxService | None = None,
+) -> AgentRuntimeComponents:
+    if provider_adapter is None:
+        registry = create_provider_registry()
+        resolved_adapter = registry.resolve(
+            settings.llm.provider.value,
+            settings.llm.compatibility_profile.value,
+        )
+    else:
+        resolved_adapter = provider_adapter
     tool_settings = settings.agent.tools
     tools = ToolRegistry(
         default_timeout_seconds=tool_settings.defaults.timeout_seconds,
@@ -310,8 +407,11 @@ def _build_default_agent_runtime(settings: Settings) -> AgentRuntimeComponents:
                 max_response_bytes=tool_settings.web_fetch.max_response_bytes,
             )
         )
+    if sandbox_service is not None:
+        for sandbox_tool in create_sandbox_tools(sandbox_service, settings.sandbox):
+            tools.register(sandbox_tool)
     return AgentRuntimeComponents(
-        provider_adapter=provider_adapter,
+        provider_adapter=resolved_adapter,
         tool_registry=tools,
         tool_executor=tools.executor,
         completion_id_factory=UUIDCompletionIdFactory(),

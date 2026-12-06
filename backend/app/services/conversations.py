@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 
 from backend.app.agent import AgentStatus
 from backend.app.common.errors import AppError
@@ -15,6 +17,8 @@ from backend.app.db import (
     ConversationWithActiveTurn,
     MessageRecord,
     MessageRepository,
+    SandboxRecord,
+    SandboxRepository,
     TurnRecord,
     TurnRepository,
     UserRepository,
@@ -36,6 +40,9 @@ from backend.app.services.errors import (
 )
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
+
+if TYPE_CHECKING:
+    from backend.app.sandbox.service import SandboxService
 
 
 class ConversationPage(BaseModel):
@@ -64,8 +71,14 @@ class TurnDetailPage(BaseModel):
 class ConversationService:
     """Business transactions for tenant-isolated Conversation and Turn HTTP APIs."""
 
-    def __init__(self, session_factory: AsyncSessionFactory) -> None:
+    def __init__(
+        self,
+        session_factory: AsyncSessionFactory,
+        *,
+        sandbox_service: SandboxService | None = None,
+    ) -> None:
         self._session_factory = session_factory
+        self._sandbox_service = sandbox_service
 
     async def get_with_active_turn(
         self,
@@ -137,6 +150,7 @@ class ConversationService:
         user_id: int,
         conversation_id: int,
     ) -> None:
+        doomed_sandboxes: tuple[SandboxRecord, ...] = ()
         async with session_scope(self._session_factory) as session:
             users = UserRepository(session)
             conversations = ConversationRepository(session)
@@ -157,6 +171,18 @@ class ConversationService:
             )
             if deleted is None:
                 raise conversation_busy()
+            doomed_sandboxes = await SandboxRepository(session).mark_destroying_for_conversation(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                now=datetime.now(UTC),
+            )
+        if self._sandbox_service is not None:
+            for row in doomed_sandboxes:
+                if row.external_sandbox_id is not None:
+                    self._sandbox_service.schedule_destroy(
+                        external_sandbox_id=row.external_sandbox_id,
+                        sandbox_row_id=row.id,
+                    )
 
     async def list_active_turns_page(
         self,

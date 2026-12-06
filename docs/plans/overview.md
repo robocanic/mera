@@ -125,7 +125,13 @@ Phase 1.2 不提供通用浏览器、JavaScript 执行、认证请求、任意�
 
 #### Phase 2.0：沙箱接入（E2B / OpenSandbox）
 
-> 状态：规划中；启动前必须创建 `docs/specs/phase2.0/SPEC.md` 和独立 ADR
+> 状态：已实现并完成自动化门禁验收（2026-12-06，P01–P05 全部通过；待本地 OpenSandbox Server 实机冒烟确认）
+>
+> SPEC：[Phase 2.0 SPEC](../specs/phase2.0/SPEC.md)
+>
+> contracts：[Phase 2.0 contracts](../contracts/phase2.0/)
+>
+> plans：[Phase 2.0 计划总览](phase2.0/00-overview.md)
 
 增加受控的命令和代码隔离执行能力：
 

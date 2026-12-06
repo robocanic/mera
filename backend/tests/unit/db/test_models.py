@@ -147,8 +147,14 @@ def test_user_password_hash_is_nullable_and_eagerly_mapped() -> None:
     assert not User.password_hash.property.raiseload
 
 
-def test_metadata_registers_only_phase1_business_tables() -> None:
-    assert set(Base.metadata.tables) == {"users", "conversations", "messages", "turns"}
+def test_metadata_registers_only_expected_business_tables() -> None:
+    assert set(Base.metadata.tables) == {
+        "users",
+        "conversations",
+        "messages",
+        "turns",
+        "sandboxes",
+    }
 
 
 def test_sqlalchemy_metadata_contains_zero_foreign_keys() -> None:
@@ -156,6 +162,7 @@ def test_sqlalchemy_metadata_contains_zero_foreign_keys() -> None:
     foreign_keys = [fk for table in Base.metadata.tables.values() for fk in table.foreign_keys]
     assert foreign_keys == []
     assert "turns" in Base.metadata.tables
+    assert "sandboxes" in Base.metadata.tables
     assert "turn_id" in Base.metadata.tables["messages"].c
 
 
