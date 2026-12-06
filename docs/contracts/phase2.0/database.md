@@ -6,12 +6,10 @@
 
 ## 1. 枚举类型
 
-新增 PostgreSQL 枚举 `sandbox_status`：
+新增 PostgreSQL 枚举 `sandbox_status`（4 态收口）：
 - `creating`
 - `active`
-- `destroying`
 - `destroyed`
-- `expired`
 - `failed`
 
 ## 2. 表结构：`sandboxes`
@@ -32,7 +30,7 @@
 | `creating_expires_at` | `TIMESTAMPTZ` | `NULL` | `creating` 阶段租约过期时间 |
 | `expires_at` | `TIMESTAMPTZ` | `NULL` | `active` 阶段空闲过期时间 |
 | `last_used_at` | `TIMESTAMPTZ` | `NULL` | 最近一次工具调用时间 |
-| `destroyed_at` | `TIMESTAMPTZ` | `NULL` | 终态时间（`destroyed`/`expired`/`failed`） |
+| `destroyed_at` | `TIMESTAMPTZ` | `NULL` | 终态时间（`destroyed`/`failed`） |
 | `error_code` | `VARCHAR(100)` | `NULL` | 仅 `failed` 时可非空 |
 | `status` | `record_status` | `NOT NULL DEFAULT 'normal'` | 通用软删除列（继承 `AuditMixin`） |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | 创建时间 |
@@ -43,8 +41,7 @@
 1. `ck_sandboxes_state_shape`：
    - `sandbox_status = 'creating'`：`external_sandbox_id IS NULL AND lease_owner IS NOT NULL AND creating_expires_at IS NOT NULL AND expires_at IS NULL AND destroyed_at IS NULL AND error_code IS NULL`
    - `sandbox_status = 'active'`：`external_sandbox_id IS NOT NULL AND expires_at IS NOT NULL AND last_used_at IS NOT NULL AND destroyed_at IS NULL AND error_code IS NULL`
-   - `sandbox_status = 'destroying'`：`destroyed_at IS NULL AND error_code IS NULL`
-   - `sandbox_status IN ('destroyed', 'expired')`：`destroyed_at IS NOT NULL AND error_code IS NULL`
+   - `sandbox_status = 'destroyed'`：`destroyed_at IS NOT NULL AND error_code IS NULL`
    - `sandbox_status = 'failed'`：`destroyed_at IS NOT NULL AND error_code IS NOT NULL`
 
 ## 4. 索引
@@ -57,7 +54,5 @@
    `(expires_at ASC, id ASC) WHERE status = 'normal' AND sandbox_status = 'active'`
 4. `ix_sandboxes_creating_expires`：
    `(creating_expires_at ASC, id ASC) WHERE status = 'normal' AND sandbox_status = 'creating'`
-5. `ix_sandboxes_destroying_updated`：
-   `(updated_at ASC, id ASC) WHERE status = 'normal' AND sandbox_status = 'destroying'`
-6. `ix_sandboxes_user_conversation`：
+5. `ix_sandboxes_user_conversation`：
    `(user_id, conversation_id, id DESC)`

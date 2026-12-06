@@ -171,7 +171,7 @@ class ConversationService:
             )
             if deleted is None:
                 raise conversation_busy()
-            doomed_sandboxes = await SandboxRepository(session).mark_destroying_for_conversation(
+            doomed_sandboxes = await SandboxRepository(session).mark_destroyed_for_conversation(
                 user_id=user_id,
                 conversation_id=conversation_id,
                 now=datetime.now(UTC),
@@ -181,7 +181,6 @@ class ConversationService:
                 if row.external_sandbox_id is not None:
                     self._sandbox_service.schedule_destroy(
                         external_sandbox_id=row.external_sandbox_id,
-                        sandbox_row_id=row.id,
                     )
 
     async def list_active_turns_page(

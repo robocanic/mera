@@ -39,13 +39,7 @@ OR
 )
 OR
 (
-    sandbox_status = 'destroying'
-    AND destroyed_at IS NULL
-    AND error_code IS NULL
-)
-OR
-(
-    sandbox_status IN ('destroyed', 'expired')
+    sandbox_status = 'destroyed'
     AND destroyed_at IS NOT NULL
     AND error_code IS NULL
 )
@@ -91,12 +85,6 @@ class Sandbox(AuditMixin, Base):
             text("creating_expires_at ASC"),
             text("id ASC"),
             postgresql_where=text("status = 'normal' AND sandbox_status = 'creating'"),
-        ),
-        Index(
-            "ix_sandboxes_destroying_updated",
-            text("updated_at ASC"),
-            text("id ASC"),
-            postgresql_where=text("status = 'normal' AND sandbox_status = 'destroying'"),
         ),
         Index(
             "ix_sandboxes_user_conversation",

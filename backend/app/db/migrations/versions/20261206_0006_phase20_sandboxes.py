@@ -25,9 +25,7 @@ record_status = postgresql.ENUM(
 sandbox_status = postgresql.ENUM(
     "creating",
     "active",
-    "destroying",
     "destroyed",
-    "expired",
     "failed",
     name="sandbox_status",
     create_type=False,
@@ -54,13 +52,7 @@ OR
 )
 OR
 (
-    sandbox_status = 'destroying'
-    AND destroyed_at IS NULL
-    AND error_code IS NULL
-)
-OR
-(
-    sandbox_status IN ('destroyed', 'expired')
+    sandbox_status = 'destroyed'
     AND destroyed_at IS NOT NULL
     AND error_code IS NULL
 )
@@ -82,9 +74,7 @@ def upgrade() -> None:
             CREATE TYPE sandbox_status AS ENUM (
                 'creating',
                 'active',
-                'destroying',
                 'destroyed',
-                'expired',
                 'failed'
             );
         EXCEPTION
@@ -160,13 +150,6 @@ def upgrade() -> None:
         postgresql_where=sa.text("status = 'normal' AND sandbox_status = 'creating'"),
     )
     op.create_index(
-        "ix_sandboxes_destroying_updated",
-        "sandboxes",
-        [sa.text("updated_at ASC"), sa.text("id ASC")],
-        unique=False,
-        postgresql_where=sa.text("status = 'normal' AND sandbox_status = 'destroying'"),
-    )
-    op.create_index(
         "ix_sandboxes_user_conversation",
         "sandboxes",
         ["user_id", "conversation_id", sa.text("id DESC")],
@@ -177,7 +160,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Drop sandboxes table and sandbox_status enum."""
     op.drop_index("ix_sandboxes_user_conversation", table_name="sandboxes")
-    op.drop_index("ix_sandboxes_destroying_updated", table_name="sandboxes")
     op.drop_index("ix_sandboxes_creating_expires", table_name="sandboxes")
     op.drop_index("ix_sandboxes_active_expires", table_name="sandboxes")
     op.drop_index("ix_sandboxes_user_active_lru", table_name="sandboxes")

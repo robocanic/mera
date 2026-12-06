@@ -130,9 +130,7 @@ class SandboxRepository:
             .where(
                 Sandbox.id == sandbox_id,
                 Sandbox.status == RecordStatus.NORMAL,
-                Sandbox.sandbox_status.in_(
-                    (SandboxStatus.CREATING, SandboxStatus.ACTIVE, SandboxStatus.DESTROYING)
-                ),
+                Sandbox.sandbox_status.in_(_ACTIVE_SLOT_STATUSES),
             )
             .values(
                 sandbox_status=SandboxStatus.FAILED,
@@ -147,7 +145,7 @@ class SandboxRepository:
         row = await self._session.scalar(stmt)
         return to_sandbox_record(row) if row is not None else None
 
-    async def mark_destroying(
+    async def mark_destroyed(
         self,
         sandbox_id: int,
         *,
@@ -161,10 +159,10 @@ class SandboxRepository:
                 Sandbox.sandbox_status.in_(_ACTIVE_SLOT_STATUSES),
             )
             .values(
-                sandbox_status=SandboxStatus.DESTROYING,
+                sandbox_status=SandboxStatus.DESTROYED,
                 lease_owner=None,
                 creating_expires_at=None,
-                destroyed_at=None,
+                destroyed_at=now,
                 error_code=None,
                 updated_at=now,
             )
@@ -173,7 +171,7 @@ class SandboxRepository:
         row = await self._session.scalar(stmt)
         return to_sandbox_record(row) if row is not None else None
 
-    async def mark_destroying_for_conversation(
+    async def mark_destroyed_for_conversation(
         self,
         *,
         user_id: int,
@@ -189,34 +187,6 @@ class SandboxRepository:
                 Sandbox.sandbox_status.in_(_ACTIVE_SLOT_STATUSES),
             )
             .values(
-                sandbox_status=SandboxStatus.DESTROYING,
-                lease_owner=None,
-                creating_expires_at=None,
-                destroyed_at=None,
-                error_code=None,
-                updated_at=now,
-            )
-            .returning(Sandbox)
-        )
-        rows = (await self._session.scalars(stmt)).all()
-        return tuple(to_sandbox_record(row) for row in rows)
-
-    async def mark_destroyed(
-        self,
-        sandbox_id: int,
-        *,
-        now: datetime,
-    ) -> SandboxRecord | None:
-        stmt = (
-            update(Sandbox)
-            .where(
-                Sandbox.id == sandbox_id,
-                Sandbox.status == RecordStatus.NORMAL,
-                Sandbox.sandbox_status.in_(
-                    (SandboxStatus.ACTIVE, SandboxStatus.DESTROYING)
-                ),
-            )
-            .values(
                 sandbox_status=SandboxStatus.DESTROYED,
                 lease_owner=None,
                 creating_expires_at=None,
@@ -226,36 +196,8 @@ class SandboxRepository:
             )
             .returning(Sandbox)
         )
-        row = await self._session.scalar(stmt)
-        return to_sandbox_record(row) if row is not None else None
-
-    async def mark_expired(
-        self,
-        sandbox_id: int,
-        *,
-        now: datetime,
-    ) -> SandboxRecord | None:
-        stmt = (
-            update(Sandbox)
-            .where(
-                Sandbox.id == sandbox_id,
-                Sandbox.status == RecordStatus.NORMAL,
-                Sandbox.sandbox_status.in_(
-                    (SandboxStatus.ACTIVE, SandboxStatus.DESTROYING)
-                ),
-            )
-            .values(
-                sandbox_status=SandboxStatus.EXPIRED,
-                lease_owner=None,
-                creating_expires_at=None,
-                destroyed_at=now,
-                error_code=None,
-                updated_at=now,
-            )
-            .returning(Sandbox)
-        )
-        row = await self._session.scalar(stmt)
-        return to_sandbox_record(row) if row is not None else None
+        rows = (await self._session.scalars(stmt)).all()
+        return tuple(to_sandbox_record(row) for row in rows)
 
     async def touch_and_renew(
         self,
@@ -373,23 +315,6 @@ class SandboxRepository:
                 Sandbox.creating_expires_at <= now,
             )
             .order_by(Sandbox.creating_expires_at.asc(), Sandbox.id.asc())
-            .limit(limit)
-        )
-        rows = (await self._session.scalars(stmt)).all()
-        return tuple(to_sandbox_record(row) for row in rows)
-
-    async def list_pending_destroying(
-        self,
-        *,
-        limit: int = 50,
-    ) -> tuple[SandboxRecord, ...]:
-        stmt = (
-            select(Sandbox)
-            .where(
-                Sandbox.status == RecordStatus.NORMAL,
-                Sandbox.sandbox_status == SandboxStatus.DESTROYING,
-            )
-            .order_by(Sandbox.updated_at.asc(), Sandbox.id.asc())
             .limit(limit)
         )
         rows = (await self._session.scalars(stmt)).all()

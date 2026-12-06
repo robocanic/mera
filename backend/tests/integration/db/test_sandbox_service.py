@@ -249,7 +249,7 @@ async def test_in_flight_delete_destroys_newly_created_sandbox(
 
         # Simulate conversation soft delete while provider.create is in flight.
         async with session_scope(session_factory) as session:
-            await SandboxRepository(session).mark_destroying_for_conversation(
+            await SandboxRepository(session).mark_destroyed_for_conversation(
                 user_id=user_id, conversation_id=conv_id, now=clock.now()
             )
 
@@ -329,7 +329,7 @@ async def test_edit_file_semantics_and_reaper_cleanup(
         )
         assert replaced.replacements == 2
 
-        # Expire sandbox and verify reaper marks it expired and destroys remote container.
+        # Expire sandbox and verify reaper marks it destroyed and destroys remote container.
         clock.advance(timedelta(seconds=200))
         cleaned = await service.reap_once()
         assert cleaned >= 1
@@ -346,6 +346,6 @@ async def test_edit_file_semantics_and_reaper_cleanup(
                     {"cid": conv_id},
                 )
             ).scalars().all()
-            assert rows == [SandboxStatus.EXPIRED.value]
+            assert rows == [SandboxStatus.DESTROYED.value]
     finally:
         await service.aclose()

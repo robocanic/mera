@@ -28,13 +28,13 @@
 ### 决策 2：使用 PostgreSQL `sandboxes` 表管理会话级绑定与租约，禁止事务跨外部 I/O
 
 - 采用 `1 Conversation ↔ 最多 1 个活跃 Sandbox`（由 partial unique index `WHERE sandbox_status IN ('creating', 'active')` 在数据库层兜底）。
-- 生命周期遵循 **三段式无长事务协议**：
+- 生命周期收口为 **4 态（`creating` / `active` / `destroyed` / `failed`）** 并遵循 **三段式无长事务协议**：
   1. 短 DB 事务占槽（`creating`）或读取已有 `active` 句柄；
   2. 事务外执行 `SandboxProvider` 网络 I/O（`create`/`connect`/`exec`/`destroy`）；
-  3. 短 DB 事务回写状态（`active`/`failed`/`expired`/`destroyed`）。
-- 崩溃兜底：
+  3. 短 DB 事务回写状态（`active`/`destroyed`/`failed`）。
+- 崩溃与回收兜底：
   - `creating` 状态带 `creating_expires_at` 租约，Worker 崩溃后由 Reaper 回收并置为 `failed`。
-  - `destroying` 状态由事务原子落盘后异步销毁，失败由 Reaper 周期重试，彻底避免孤儿容器泄漏。
+  - 到期、LRU 淘汰与会话删除均在短事务内直接置为 `destroyed` 立即释放槽位，并在事务外最佳努力调用 `provider.destroy()`；极端网络失败或进程重启由 OpenSandbox Server 侧 TTL 兜底回收。
 
 **被拒绝方案**：
 - 仅用 Redis 记录 `conversation_id → external_sandbox_id`：无法与会话软删除组成原子事务，Redis 淘汰/重启会丢失孤儿沙箱追踪，难以严格执行单用户活跃配额与防双创建。

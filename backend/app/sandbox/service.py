@@ -307,18 +307,12 @@ class SandboxService:
         self,
         *,
         external_sandbox_id: str,
-        sandbox_row_id: int | None = None,
-        terminal_status: SandboxStatus = SandboxStatus.DESTROYED,
     ) -> None:
         """Schedule a strongly-referenced background task to destroy one remote sandbox."""
         if self._closed:
             return
         task = asyncio.create_task(
-            self._destroy_remote_and_finalize(
-                external_sandbox_id=external_sandbox_id,
-                sandbox_row_id=sandbox_row_id,
-                terminal_status=terminal_status,
-            ),
+            self._destroy_remote_best_effort(external_sandbox_id),
             name=f"sandbox-destroy-{external_sandbox_id[:32]}",
         )
         self._cleanup_tasks.add(task)
@@ -332,7 +326,7 @@ class SandboxService:
         await asyncio.wait(tasks, timeout=timeout_seconds)
 
     async def reap_once(self, *, batch_size: int = 50) -> int:
-        """Run one bounded pass reclaiming expired active, stale creating, and destroying rows."""
+        """Run one bounded pass reclaiming stale creating and expired active rows."""
         now = self._now()
         processed = 0
 
@@ -348,46 +342,19 @@ class SandboxService:
                 )
                 processed += 1
 
-        # 2. Transition expired active rows to destroying and destroy them outside DB tx.
+        # 2. Mark expired active rows destroyed in DB, then destroy remote containers outside tx.
         expired_targets: list[SandboxRecord] = []
         async with session_scope(self._session_factory) as session:
             repo = SandboxRepository(session)
             expired_rows = await repo.list_expired_active(now=now, limit=batch_size)
             for row in expired_rows:
-                marked = await repo.mark_destroying(row.id, now=now)
+                marked = await repo.mark_destroyed(row.id, now=now)
                 if marked is not None:
                     expired_targets.append(marked)
 
         for row in expired_targets:
             if row.external_sandbox_id is not None:
-                await self._destroy_remote_and_finalize(
-                    external_sandbox_id=row.external_sandbox_id,
-                    sandbox_row_id=row.id,
-                    terminal_status=SandboxStatus.EXPIRED,
-                )
-                processed += 1
-            else:
-                async with session_scope(self._session_factory) as session:
-                    await SandboxRepository(session).mark_expired(row.id, now=self._now())
-                    processed += 1
-
-        # 3. Retry pending destroying rows (from conversation delete or prior destroy failures).
-        async with session_scope(self._session_factory) as session:
-            pending_destroying = await SandboxRepository(session).list_pending_destroying(
-                limit=batch_size
-            )
-
-        for row in pending_destroying:
-            if row.external_sandbox_id is None:
-                async with session_scope(self._session_factory) as session:
-                    await SandboxRepository(session).mark_destroyed(row.id, now=self._now())
-                processed += 1
-                continue
-            await self._destroy_remote_and_finalize(
-                external_sandbox_id=row.external_sandbox_id,
-                sandbox_row_id=row.id,
-                terminal_status=SandboxStatus.DESTROYED,
-            )
+                await self._destroy_remote_best_effort(row.external_sandbox_id)
             processed += 1
 
         return processed
@@ -440,7 +407,7 @@ class SandboxService:
                 if current is not None:
                     if current.sandbox_status is SandboxStatus.ACTIVE:
                         if current.expires_at is not None and current.expires_at <= now:
-                            marked = await repo.mark_destroying(current.id, now=now)
+                            marked = await repo.mark_destroyed(current.id, now=now)
                             if marked is not None:
                                 evicted_to_destroy.append(marked)
                             reset_observed = True
@@ -482,7 +449,7 @@ class SandboxService:
                             )
                             if candidate is None:
                                 raise SandboxError(SandboxErrorCode.SANDBOX_QUOTA_EXCEEDED)
-                            marked = await repo.mark_destroying(candidate.id, now=now)
+                            marked = await repo.mark_destroyed(candidate.id, now=now)
                             if marked is not None:
                                 evicted_to_destroy.append(marked)
 
@@ -506,12 +473,6 @@ class SandboxService:
                 if doomed.external_sandbox_id is not None:
                     self.schedule_destroy(
                         external_sandbox_id=doomed.external_sandbox_id,
-                        sandbox_row_id=doomed.id,
-                        terminal_status=(
-                            SandboxStatus.EXPIRED
-                            if doomed.conversation_id == conversation_id
-                            else SandboxStatus.DESTROYED
-                        ),
                     )
 
             if active_record is not None and active_record.external_sandbox_id is not None:
@@ -525,9 +486,9 @@ class SandboxService:
                         handle=handle,
                         sandbox_reset=reset_observed,
                     )
-                # Remote sandbox vanished; mark expired and loop to recreate.
+                # Remote sandbox vanished; mark destroyed and loop to recreate.
                 async with session_scope(self._session_factory) as session:
-                    await SandboxRepository(session).mark_expired(
+                    await SandboxRepository(session).mark_destroyed(
                         active_record.id, now=self._now()
                     )
                 reset_observed = True
@@ -604,11 +565,9 @@ class SandboxService:
             )
 
         if activated is None:
-            # Slot was marked destroying (e.g. conversation deleted) while create was in flight.
+            # Slot was marked destroyed (e.g. conversation deleted) while create was in flight.
             self.schedule_destroy(
                 external_sandbox_id=created_handle.external_sandbox_id,
-                sandbox_row_id=slot.id,
-                terminal_status=SandboxStatus.DESTROYED,
             )
             raise SandboxError(SandboxErrorCode.SANDBOX_UNAVAILABLE)
 
@@ -673,34 +632,17 @@ class SandboxService:
                     now=self._now(),
                 )
 
-    async def _destroy_remote_and_finalize(
-        self,
-        *,
-        external_sandbox_id: str,
-        sandbox_row_id: int | None,
-        terminal_status: SandboxStatus,
-    ) -> None:
+    async def _destroy_remote_best_effort(self, external_sandbox_id: str) -> None:
         try:
             await self._provider.destroy(external_sandbox_id)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             _LOGGER.warning(
-                "Remote sandbox destroy failed; will be retried by reaper "
-                "(sandbox_row_id=%s, exception_type=%s)",
-                sandbox_row_id,
+                "Remote sandbox destroy failed; OpenSandbox TTL will reclaim it "
+                "(exception_type=%s)",
                 type(exc).__name__,
             )
-            return
-
-        if sandbox_row_id is None:
-            return
-        async with session_scope(self._session_factory) as session:
-            repo = SandboxRepository(session)
-            if terminal_status is SandboxStatus.EXPIRED:
-                await repo.mark_expired(sandbox_row_id, now=self._now())
-            else:
-                await repo.mark_destroyed(sandbox_row_id, now=self._now())
 
     def _on_cleanup_done(self, task: asyncio.Task[None]) -> None:
         self._cleanup_tasks.discard(task)

@@ -101,10 +101,10 @@ async def test_partial_unique_slot_and_state_transitions(
         )
         assert duplicate_after_active is None
 
-        # Moving to destroying releases the unique slot so a replacement can be created.
-        destroying = await repo.mark_destroying(slot.id, now=now + timedelta(seconds=5))
-        assert destroying is not None
-        assert destroying.sandbox_status is SandboxStatus.DESTROYING
+        # Moving to destroyed releases the unique slot so a replacement can be created.
+        destroyed = await repo.mark_destroyed(slot.id, now=now + timedelta(seconds=5))
+        assert destroyed is not None
+        assert destroyed.sandbox_status is SandboxStatus.DESTROYED
 
         replacement = await repo.try_create_slot(
             user_id=user_id,
@@ -224,9 +224,8 @@ async def test_lru_eviction_skips_running_conversations_and_reaper_queries(
         expired = await repo.list_expired_active(now=now, limit=10)
         assert [row.id for row in expired] == [s2.id]
 
-        marked = await repo.mark_destroying_for_conversation(
+        marked = await repo.mark_destroyed_for_conversation(
             user_id=user_id, conversation_id=c_new_idle, now=now
         )
         assert [row.external_sandbox_id for row in marked] == ["sbx-new-idle"]
-        pending = await repo.list_pending_destroying(limit=10)
-        assert [row.id for row in pending] == [s3.id]
+        assert await repo.get_current_slot(user_id=user_id, conversation_id=c_new_idle) is None

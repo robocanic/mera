@@ -130,7 +130,7 @@ async def _periodic_sandbox_reaper(
     *,
     interval_seconds: float,
 ) -> None:
-    """Periodically destroy expired sandboxes and clean up stale/destroying rows."""
+    """Periodically destroy expired active sandboxes and fail stale creating rows."""
     while True:
         await asyncio.sleep(interval_seconds)
         try:

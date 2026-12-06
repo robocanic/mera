@@ -158,51 +158,49 @@ backend/app/
 | `external_sandbox_id` | `VARCHAR(256) NULL` | 远端沙箱 ID；`creating` 阶段为 `NULL`，进入 `active` 时非空 |
 | `image` | `VARCHAR(256) NOT NULL` | 创建时使用的镜像名 |
 | `workspace_root` | `VARCHAR(256) NOT NULL` | 固定 `/workspace` |
-| `sandbox_status` | ENUM `sandbox_status` | `creating` / `active` / `destroying` / `destroyed` / `expired` / `failed` |
+| `sandbox_status` | ENUM `sandbox_status` | `creating` / `active` / `destroyed` / `failed`（4 态收口） |
 | `lease_owner` | `VARCHAR(128) NULL` | 创建期持有者标识（防止崩溃卡死在 `creating`） |
 | `creating_expires_at` | `TIMESTAMPTZ NULL` | `creating` 阶段超时时间 |
 | `expires_at` | `TIMESTAMPTZ NULL` | 沙箱空闲过期时间（`active` 阶段非空） |
 | `last_used_at` | `TIMESTAMPTZ NULL` | 最近一次工具调用时间（用于单用户配额 LRU 淘汰） |
-| `destroyed_at` | `TIMESTAMPTZ NULL` | 终态时间（`destroyed`/`expired`/`failed` 非空） |
+| `destroyed_at` | `TIMESTAMPTZ NULL` | 终态时间（`destroyed`/`failed` 非空） |
 | `error_code` | `VARCHAR(100) NULL` | 失败时的稳定错误码（仅 `failed` 可非空） |
 
 核心约束与索引：
 - **单会话唯一占槽（Partial Unique Index）**：`UNIQUE (conversation_id) WHERE sandbox_status IN ('creating', 'active')`。保证多 Worker 并发下同一会话绝不会同时创建两个沙箱。
 - **用户活跃查询与 LRU 索引**：`(user_id, sandbox_status, last_used_at ASC)`，用于配额统计与最久未用空闲沙箱淘汰。
-- **过期与待销毁回收索引**：
+- **过期与僵尸创建回收索引**：
   - `(expires_at, id) WHERE sandbox_status = 'active'`（到期回收）
   - `(creating_expires_at, id) WHERE sandbox_status = 'creating'`（僵尸创建清理）
-  - `(updated_at, id) WHERE sandbox_status = 'destroying'`（异步销毁重试）
-- **状态形状 CheckConstraint**：约束 `creating` / `active` / `destroying` / 终态列非空一致性（对齐 `turns.terminal_shape` 风格）。
+- **状态形状 CheckConstraint**：约束 `creating` / `active` / `destroyed` / `failed` 四态列非空一致性（对齐 `turns.terminal_shape` 风格）。
 
 ### 4.5 生命周期、并发防重与配额策略（禁止事务跨外部 I/O）
 
 1. **懒创建与防双创建协议**：
    - 阶段 1（短 DB 事务）：校验 `conversation` 属于 `user_id` 且处于 `normal`；查询该会话当前 `creating`/`active` 记录。
      - 若存在 `active` 且未过期：直接拿 `external_sandbox_id` 提交事务。
-     - 若存在 `active` 但已过期：原子将其转为 `destroying`（移出活跃槽），并在后续创建新槽，同时记录本次触发了 `sandbox_reset=True`。
+     - 若存在 `active` 但已过期：原子将其转为 `destroyed`（立即释放活跃槽），提交后异步尽力销毁远端容器，同时记录本次触发了 `sandbox_reset=True`。
      - 若存在 `creating` 且未超 `creating_expires_at`：退出事务，以有界短间隔退避轮询等待其变为 `active`（或失败/超时），绝不重复调远端创建。
      - 若无占槽记录：锁定 `users` 行校验 `max_active_sandboxes_per_user` 配额（见第 4 点），插入一条 `sandbox_status='creating'` 占槽记录并提交事务。
    - 阶段 2（事务外网络 I/O）：仅成功插入 `creating` 的调用方执行 `provider.create(spec)`（带明确超时）。
    - 阶段 3（短 DB 事务）：
-     - 创建成功：将记录从 `creating` 更新为 `active`，写入 `external_sandbox_id`、`expires_at`、`last_used_at`。若在此期间会话已被软删除（记录已被标记为 `destroying`），则提交后立即异步销毁刚创建的远端沙箱并返回会话不可用错误。
-     - 创建失败/超时/取消：将记录标记为 `failed`（写入脱敏 `error_code`），若已拿到 `external_sandbox_id` 则先做最佳努力销毁，取消场景清理后继续传播 `CancelledError`。
+     - 创建成功：将记录从 `creating` 更新为 `active`，写入 `external_sandbox_id`、`expires_at`、`last_used_at`。若在此期间会话已被软删除（记录已被标记为 `destroyed`），则提交后立即异步销毁刚创建的远端沙箱并返回会话不可用错误。
+     - 创建失败/超时/取消：将记录标记为 `failed`（写入脱敏 `error_code`），取消场景清理后继续传播 `CancelledError`。
 2. **远端失联与自动重建**：
-   - 若 `provider.connect(external_sandbox_id)` 返回 `None`（例如 OpenSandbox Server 重启或远端提前回收），短事务将旧记录标记为 `expired`，自动重新走懒创建流程，并把 `sandbox_reset: true` 附带在本次工具返回中，提醒模型 `/workspace` 之前的文件已不存在。
+   - 若 `provider.connect(external_sandbox_id)` 返回 `None`（例如 OpenSandbox Server 重启或远端提前回收），短事务将旧记录标记为 `destroyed`，自动重新走懒创建流程，并把 `sandbox_reset: true` 附带在本次工具返回中，提醒模型 `/workspace` 之前的文件已不存在。
 3. **自动续期 TTL**：
-   - 每次工具执行成功后（或距上次续期超过节流阈值如 60s，避免同批多次读文件打爆续期接口），在事务外调用 `provider.renew()` 并在短事务更新 `expires_at` 和 `last_used_at`。
+   - 每次工具执行成功后（距上次续期超过 60s 节流阈值或剩余 TTL 不足一半时），在事务外调用 `provider.renew()` 并在短事务更新 `expires_at` 和 `last_used_at`。
 4. **单用户活跃沙箱上限与 LRU 淘汰**：
    - 默认配额 `max_active_sandboxes_per_user`（建议默认 `3`，可配置 `1–20`）。
-   - 达上限时，在用户其他会话中寻找满足以下全部条件的候选沙箱：**所属会话当前没有正在运行的 Turn（`conversations.agent_status != 'running'`）** 且 **`sandbox_status == 'active'`**，按 `last_used_at ASC` 选出最久未用者，原子将其标记为 `destroying` 释放配额并在事务外异步销毁远端容器。
+   - 达上限时，在用户其他会话中寻找满足以下全部条件的候选沙箱：**所属会话当前没有正在运行的 Turn（`conversations.agent_status != 'running'`）** 且 **`sandbox_status == 'active'`**，按 `last_used_at ASC` 选出最久未用者，原子将其标记为 `destroyed` 释放配额并在事务外异步销毁远端容器。
    - 若所有活跃沙箱对应的会话都在运行中（无法安全驱逐），返回稳定可恢复工具错误 `sandbox_quota_exceeded`，引导模型向用户说明当前并发沙箱已达上限。
 5. **会话软删除联动**：
-   - 在 `ConversationService.delete` 同一 DB 事务内，将关联的 `creating`/`active` 沙箱记录原子转为 `destroying`（收集待销毁 `external_sandbox_id`）。
-   - 事务提交后通过应用托管的后台任务立即发起一次最佳努力 `provider.destroy()`；若失败或进程退出，由定时回收任务兜底重试。
+   - 在 `ConversationService.delete` 同一 DB 事务内，将关联的 `creating`/`active` 沙箱记录原子转为 `destroyed`（收集待销毁 `external_sandbox_id`）。
+   - 事务提交后通过应用托管的后台任务立即发起一次最佳努力 `provider.destroy()`；极端网络失败或进程重启由 OpenSandbox Server 侧 TTL 兜底回收。
 6. **后台定时回收循环（Reaper）**：
    - 在 `application_lifespan` 启动独立受管后台任务（对齐 `_periodic_lease_recovery` 风格），按配置间隔（如 30s）分批扫描：
-     - `active` 且 `expires_at <= now` → 置为 `destroying` 并异步销毁，成功后置为 `expired`。
-     - `destroying` → 重试 `provider.destroy()`，成功后置为 `destroyed`（超过最大重试窗口且远端持续不可达则记录告警，不无限阻塞循环）。
      - `creating` 且 `creating_expires_at <= now` → 置为 `failed`（避免 Worker 崩溃导致会话永久无法创建沙箱）。
+     - `active` 且 `expires_at <= now` → 置为 `destroyed` 并在事务外调用 `provider.destroy()` 销毁远端容器。
 7. **Readiness 健康检查裁决**（架构师决定，可审阅调整）：
    - `/api/v1/health/ready` 仍只校验 PostgreSQL 与 Redis，**不强依赖 OpenSandbox Server**。原因：避免 OpenSandbox 临时重启或维护导致整个应用的登录、历史查询与纯文字对话全部 503 摘流；沙箱不可达时由沙箱工具返回可恢复错误 `sandbox_unavailable`。
 
@@ -341,7 +339,7 @@ Phase 2.0 只有在满足以下全部条件后才能标记完成：
    - `ParallelToolBatch` 读写屏障证明：多个 `read_file`/`glob` 并发执行；`write_file` + `bash` 按 index 严格串行。
    - 远端失联与 TTL 过期后自动重建并向工具结果返回 `sandbox_reset=true`。
    - 单用户超出 `max_active_sandboxes_per_user` 时正确淘汰最久未用的空闲会话沙箱；所有会话均 `running` 时返回 `sandbox_quota_exceeded`。
-   - 删除会话原子标记 `destroying` 并在事务外异步销毁；定时回收循环正确清理过期与僵尸 `creating` 记录。
+   - 删除会话原子标记 `destroyed` 并在事务外异步销毁；定时回收循环正确清理过期 `active` 与僵尸 `creating` 记录。
 5. **配置安全门禁**：`staging`/`production` 拒绝 `allow_public` 出网及占位 API Key 均有单测覆盖。
 6. **真实 OpenSandbox 本地冒烟验证**：在本地 Docker + `opensandbox-server` 环境下完成端到端对话验证（Agent 写 Python 脚本生成文件、读取并修改、再执行验证，会话删除后容器被回收）。
 7. **全仓质量门禁通过**：

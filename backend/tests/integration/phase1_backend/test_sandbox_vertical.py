@@ -220,7 +220,7 @@ async def test_vertical_sandbox_turn_reuse_readiness_and_delete_cleanup(
                 for item in tool_contents
             )
 
-            # Delete conversation -> atomically marks destroying and destroys remote sandbox
+            # Delete conversation -> atomically marks destroyed and destroys remote sandbox
             del_resp = await client.delete(f"/api/v1/conversations/{conv_id}")
             assert del_resp.status_code == 204
             await app.state.sandbox_service.drain_cleanup_tasks()

@@ -20,9 +20,7 @@ class SandboxStatus(StrEnum):
 
     CREATING = "creating"
     ACTIVE = "active"
-    DESTROYING = "destroying"
     DESTROYED = "destroyed"
-    EXPIRED = "expired"
     FAILED = "failed"
 
 
