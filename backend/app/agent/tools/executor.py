@@ -83,9 +83,12 @@ class ToolExecutor(BaseToolExecutor):
             return tool_error_result(ToolErrorCode.INVALID_ARGUMENTS)
 
         timeout_seconds = definition.timeout_seconds or self._default_timeout_seconds
+        execution_context = invocation.context.model_copy(
+            update={"tool_call_id": invocation.tool_call_id}
+        )
         try:
             async with asyncio.timeout(timeout_seconds):
-                output = await definition.handler(arguments, invocation.context)
+                output = await definition.handler(arguments, execution_context)
         except TimeoutError as exc:
             _LOGGER.warning(
                 "Tool execution timed out",
@@ -117,7 +120,11 @@ class ToolExecutor(BaseToolExecutor):
         if len(serialized.encode("utf-8")) > max_output_bytes:
             return tool_error_result(ToolErrorCode.OUTPUT_TOO_LARGE)
 
-        return ToolExecutionResult(success=True, content=serialized)
+        return ToolExecutionResult(
+            success=True,
+            content=serialized,
+            created_file_ids=output.created_file_ids if output.ok else (),
+        )
 
 
 def _serialize_value(value: JsonValue) -> str:

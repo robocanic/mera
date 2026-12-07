@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from backend.app.common.provider import CompatibilityProfile, ProviderName
 from backend.app.schemas import AgentEventEnvelope, OpenAIChatCompletionChunk
+from backend.app.schemas.file import FileSummary
 from pydantic import (
     AnyHttpUrl,
     BaseModel,
@@ -60,6 +61,7 @@ class AgentExecutionContext(FrozenModel):
     conversation_id: int = Field(gt=0)
     request_message_id: int = Field(gt=0)
     turn_id: int = Field(gt=0)
+    tool_call_id: str | None = Field(default=None, min_length=1)
 
 
 class ProviderState(RootModel[dict[str, JsonValue]]):
@@ -154,6 +156,7 @@ class ToolExecutionResult(FrozenModel):
     success: bool
     content: str
     error_code: str | None = None
+    created_file_ids: tuple[int, ...] = ()
 
     @model_validator(mode="after")
     def validate_error(self) -> "ToolExecutionResult":
@@ -187,8 +190,18 @@ class InternalToolFailed(FrozenModel):
     error_code: str = Field(min_length=1)
 
 
+class InternalFileCreated(FrozenModel):
+    type: Literal["file.created"] = "file.created"
+    tool_call_id: str | None = None
+    file: FileSummary
+
+
 InternalAgentEventValue = Annotated[
-    InternalMessagePersisted | InternalToolStarted | InternalToolCompleted | InternalToolFailed,
+    InternalMessagePersisted
+    | InternalToolStarted
+    | InternalToolCompleted
+    | InternalToolFailed
+    | InternalFileCreated,
     Field(discriminator="type"),
 ]
 

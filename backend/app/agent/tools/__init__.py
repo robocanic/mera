@@ -13,6 +13,7 @@ from backend.app.agent.tools.base import (
     ToolRegistrationError,
 )
 from backend.app.agent.tools.executor import ToolExecutor
+from backend.app.agent.tools.files import PersistAndShowFileArguments, build_file_tools
 from backend.app.agent.tools.ordered import OrderedToolBatch, OrderedToolCoordinator
 from backend.app.agent.tools.parallel import ParallelToolBatch, ParallelToolCoordinator
 from backend.app.agent.tools.registry import ToolRegistry
@@ -28,6 +29,7 @@ __all__ = [
     "OrderedToolCoordinator",
     "ParallelToolBatch",
     "ParallelToolCoordinator",
+    "PersistAndShowFileArguments",
     "ToolBatchAbortedError",
     "ToolBatchError",
     "ToolBatchErrorCode",
@@ -41,6 +43,7 @@ __all__ = [
     "ToolRegistrationError",
     "ToolRegistry",
     "WebFetchArguments",
+    "build_file_tools",
     "create_sandbox_tools",
     "create_web_fetch_tool",
     "resolve_host_addresses",

@@ -123,3 +123,30 @@ sandbox:
     api_key: null
     request_timeout_seconds: 30
     use_server_proxy: false
+
+storage:
+  enabled: false
+  provider: s3
+  endpoint_url: http://127.0.0.1:9000
+  # Optional browser-facing presign endpoint; null reuses endpoint_url (works out of the box for public OSS/S3/R2).
+  presign_endpoint_url: null
+  public_base_url: http://127.0.0.1:9000/mera-files
+  bucket: mera-files
+  region: us-east-1
+  access_key_id: minioadmin
+  secret_access_key: minioadmin
+  force_path_style: true
+  auto_create_bucket: true
+  key_prefix: files
+  presign_ttl_seconds: 900
+  upload_ttl_seconds: 7200
+  max_upload_bytes: 536870912
+  multipart_threshold_bytes: 16777216
+  multipart_part_size_bytes: 8388608
+  max_persist_bytes: 104857600
+  max_attachments_per_message: 10
+  max_files_per_conversation: 100
+  max_staging_per_user: 50
+  staging_ttl_seconds: 86400
+  reaper_interval_seconds: 60
+  request_timeout_seconds: 60

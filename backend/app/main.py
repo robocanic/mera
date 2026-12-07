@@ -26,6 +26,7 @@ from backend.app.agent.providers import (
 from backend.app.agent.runner import AgentRunner, BaseClock, SystemClock
 from backend.app.agent.tools import (
     ToolRegistry,
+    build_file_tools,
     create_sandbox_tools,
     create_web_fetch_tool,
 )
@@ -57,20 +58,31 @@ from backend.app.services import (
     TaskRegistry,
 )
 from backend.app.services.authentication import AuthenticationService
+from backend.app.services.files import FileService
+from backend.app.storage import ObjectStorageProvider
+from backend.app.storage.s3 import S3ObjectStorageProvider
 from backend.app.web import configure_spa
 from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-_PHASE1_SYSTEM_PROMPT = "You are a helpful assistant."
-_SANDBOX_SYSTEM_PROMPT_ADDENDUM = (
-    "\n\nYou have access to an isolated per-conversation execution sandbox rooted at "
+_SYSTEM_PROMPT = (
+    "You are a helpful assistant, name is 麦芽(mera).\n\n"
+    "You have access to an isolated per-conversation execution sandbox rooted at "
     "/workspace via the bash, read_file, write_file, edit_file, glob, and grep tools. "
     "Use write_file/edit_file for creating and editing files, read_file/glob/grep for "
     "inspecting files, and bash for running scripts or generating deliverables (code, "
     "documents, spreadsheets, data analysis). Keep all file paths inside /workspace. "
     "The sandbox is ephemeral: if a tool returns sandbox_reset=true, previous files in "
     "/workspace were cleared after expiration and must be recreated if still needed."
+)
+_FILE_SYSTEM_PROMPT_ADDENDUM = (
+    "\n\nUser-uploaded files appear in <attached_files> blocks with their direct public URLs. "
+    "To read or process an uploaded file inside the sandbox, fetch it directly with curl or Python "
+    "using the provided url (do not guess local paths). When you produce a deliverable file in "
+    "/workspace that the user should inspect, preview, or download (such as reports, charts, HTML "
+    "pages, spreadsheets, PDFs, images, or processed media), call persist_and_show_file to save it "
+    "to object storage and display an interactive file card in the conversation."
 )
 _LOGGER = logging.getLogger(__name__)
 
@@ -113,6 +125,11 @@ class _ApplicationResources:
         lease_recovery_interval_seconds: float,
         sandbox_service: SandboxService | None = None,
         sandbox_reaper_interval_seconds: float | None = None,
+        file_service: FileService | None = None,
+        file_reaper_interval_seconds: float | None = None,
+        storage_auto_create_bucket: bool = False,
+        storage_public_read: bool = False,
+        storage_cors_allowed_origins: tuple[str, ...] = (),
     ) -> None:
         self.engine = engine
         self.redis = redis
@@ -123,6 +140,30 @@ class _ApplicationResources:
         self.lease_recovery_interval_seconds = lease_recovery_interval_seconds
         self.sandbox_service = sandbox_service
         self.sandbox_reaper_interval_seconds = sandbox_reaper_interval_seconds
+        self.file_service = file_service
+        self.file_reaper_interval_seconds = file_reaper_interval_seconds
+        self.storage_auto_create_bucket = storage_auto_create_bucket
+        self.storage_public_read = storage_public_read
+        self.storage_cors_allowed_origins = storage_cors_allowed_origins
+
+
+async def _periodic_file_reap(
+    file_service: FileService,
+    *,
+    interval_seconds: float,
+) -> None:
+    """Periodically expire abandoned uploads/staging files and delete soft-deleted objects."""
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            await file_service.reap_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _LOGGER.warning(
+                "Periodic file reaper pass failed (exception_type=%s)",
+                type(exc).__name__,
+            )
 
 
 async def _periodic_sandbox_reaper(
@@ -169,8 +210,20 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
     resources = cast(_ApplicationResources, app.state.resources)
     recovery_task: asyncio.Task[None] | None = None
     sandbox_reaper_task: asyncio.Task[None] | None = None
+    file_reaper_task: asyncio.Task[None] | None = None
     try:
         app.state.ready = False
+        if resources.file_service is not None and resources.storage_auto_create_bucket:
+            try:
+                await resources.file_service.storage.ensure_bucket(
+                    public_read=resources.storage_public_read,
+                    cors_allowed_origins=resources.storage_cors_allowed_origins,
+                )
+            except Exception as exc:
+                _LOGGER.warning(
+                    "Storage bucket auto-bootstrap failed (exception_type=%s)",
+                    type(exc).__name__,
+                )
         await resources.recovery.recover_all_users()
         recovery_task = asyncio.create_task(
             _periodic_lease_recovery(
@@ -190,11 +243,22 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
                 ),
                 name="sandbox-reaper",
             )
+        if (
+            resources.file_service is not None
+            and resources.file_reaper_interval_seconds is not None
+        ):
+            file_reaper_task = asyncio.create_task(
+                _periodic_file_reap(
+                    resources.file_service,
+                    interval_seconds=resources.file_reaper_interval_seconds,
+                ),
+                name="file-reaper",
+            )
         app.state.ready = True
         yield
     finally:
         app.state.ready = False
-        for bg_task in (sandbox_reaper_task, recovery_task):
+        for bg_task in (file_reaper_task, sandbox_reaper_task, recovery_task):
             if bg_task is not None:
                 bg_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -202,6 +266,8 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
         closers: list[tuple[str, Callable[[], Awaitable[None]]]] = [
             ("task_registry", resources.task_registry.shutdown),
         ]
+        if resources.file_service is not None:
+            closers.append(("file_service", resources.file_service.aclose))
         if resources.sandbox_service is not None:
             closers.append(("sandbox_service", resources.sandbox_service.aclose))
         closers.extend(
@@ -233,6 +299,7 @@ def create_app(
     agent_runtime: AgentRuntimeComponents | None = None,
     provider_adapter: BaseChatModelAdapter | None = None,
     sandbox_provider: SandboxProvider | None = None,
+    storage_provider: ObjectStorageProvider | None = None,
 ) -> FastAPI:
     """Create a fully wired app without opening external connections."""
     resolved_settings = settings or Settings.load()
@@ -278,15 +345,28 @@ def create_app(
             worker_id=worker_id,
         )
 
+    file_service: FileService | None = None
+    if resolved_settings.storage.enabled:
+        resolved_storage_provider = storage_provider or S3ObjectStorageProvider(
+            resolved_settings.storage
+        )
+        file_service = FileService(
+            session_factory=session_factory,
+            storage=resolved_storage_provider,
+            settings=resolved_settings.storage,
+            sandbox_service=sandbox_service,
+        )
+
     runtime = agent_runtime or _build_default_agent_runtime(
         resolved_settings,
         provider_adapter=provider_adapter,
         sandbox_service=sandbox_service,
+        file_service=file_service,
     )
     system_prompt = (
-        f"{_PHASE1_SYSTEM_PROMPT}{_SANDBOX_SYSTEM_PROMPT_ADDENDUM}"
-        if sandbox_service is not None
-        else _PHASE1_SYSTEM_PROMPT
+        f"{_SYSTEM_PROMPT}{_FILE_SYSTEM_PROMPT_ADDENDUM}"
+        if file_service is not None and sandbox_service is not None
+        else _SYSTEM_PROMPT
     )
     provider_config = _provider_config(resolved_settings)
     persistence = RepositoryMessagePersistence(
@@ -318,6 +398,7 @@ def create_app(
         lease_heartbeat_interval_seconds=(
             resolved_settings.agent.loop.lease_heartbeat_interval_seconds
         ),
+        file_service=file_service,
     )
     task_registry = TaskRegistry(runner)
     recovery = LoopRecoveryService(session_factory, persistence)
@@ -335,6 +416,7 @@ def create_app(
     app.state.ready = False
     app.state.worker_id = worker_id
     app.state.sandbox_service = sandbox_service
+    app.state.file_service = file_service
     app.state.resources = _ApplicationResources(
         engine=engine,
         redis=redis,
@@ -350,6 +432,27 @@ def create_app(
             float(resolved_settings.sandbox.reaper_interval_seconds)
             if sandbox_service is not None
             else None
+        ),
+        file_service=file_service,
+        file_reaper_interval_seconds=(
+            float(resolved_settings.storage.reaper_interval_seconds)
+            if file_service is not None
+            else None
+        ),
+        storage_auto_create_bucket=(
+            resolved_settings.storage.auto_create_bucket
+            if file_service is not None
+            else False
+        ),
+        storage_public_read=(
+            resolved_settings.storage.auto_create_bucket
+            if file_service is not None
+            else False
+        ),
+        storage_cors_allowed_origins=(
+            (str(resolved_settings.application.base_url).rstrip("/"),)
+            if file_service is not None
+            else ()
         ),
     )
     configure_http_api(
@@ -384,6 +487,7 @@ def _build_default_agent_runtime(
     *,
     provider_adapter: BaseChatModelAdapter | None = None,
     sandbox_service: SandboxService | None = None,
+    file_service: FileService | None = None,
 ) -> AgentRuntimeComponents:
     if provider_adapter is None:
         registry = create_provider_registry()
@@ -410,6 +514,14 @@ def _build_default_agent_runtime(
     if sandbox_service is not None:
         for sandbox_tool in create_sandbox_tools(sandbox_service, settings.sandbox):
             tools.register(sandbox_tool)
+        if file_service is not None:
+            persist_timeout = float(
+                settings.sandbox.creating_timeout_seconds
+                + settings.storage.request_timeout_seconds
+                + 15
+            )
+            for file_tool in build_file_tools(file_service, timeout_seconds=persist_timeout):
+                tools.register(file_tool)
     return AgentRuntimeComponents(
         provider_adapter=resolved_adapter,
         tool_registry=tools,

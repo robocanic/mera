@@ -1,10 +1,18 @@
 """Strict persisted-message context construction."""
 
-from collections.abc import Sequence
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
 from backend.app.agent.contracts import BaseChatModelAdapter
 from backend.app.agent.models import MessageRole, PersistedMessage
 from langchain_core.messages import BaseMessage
+
+if TYPE_CHECKING:
+    from backend.app.db import FileRecord
+
+_DELETED_ATTACHMENTS_FALLBACK = "[用户已删除原始附件]"
 
 
 class ContextBuildError(ValueError):
@@ -123,15 +131,55 @@ def _truncate_groups(
     return tuple(message for group in selected for message in group)
 
 
+def format_user_message_with_attachments(
+    content: str,
+    attachments: Sequence[FileRecord],
+) -> str:
+    """Format a user message with an <attached_files> block or deleted-attachment fallback."""
+    if attachments:
+        lines = [
+            f"- file_id={item.id} filename={item.filename} "
+            f"mime_type={item.mime_type} size_bytes={item.size_bytes} url={item.public_url}"
+            for item in attachments
+        ]
+        block = "<attached_files>\n" + "\n".join(lines) + "\n</attached_files>"
+        if content.strip():
+            return f"{content}\n\n{block}"
+        return block
+    if not content.strip():
+        return _DELETED_ATTACHMENTS_FALLBACK
+    return content
+
+
 def build_context(
     messages: Sequence[PersistedMessage],
     *,
     adapter: BaseChatModelAdapter,
     message_limit: int,
+    attachments_by_message_id: Mapping[int, Sequence[FileRecord]] | None = None,
 ) -> Sequence[BaseMessage]:
     """Validate, truncate by complete groups, and restore LangChain messages."""
 
     _validate_order_and_ownership(messages)
     groups = _group_messages(messages)
     selected = _truncate_groups(groups, message_limit)
-    return tuple(adapter.restore_message(message) for message in selected)
+    restored: list[BaseMessage] = []
+    for message in selected:
+        if message.role is MessageRole.USER:
+            attachments = (
+                attachments_by_message_id.get(message.id, ())
+                if attachments_by_message_id is not None
+                else ()
+            )
+            raw_content = message.content or ""
+            if attachments or not raw_content.strip():
+                message = message.model_copy(
+                    update={
+                        "content": format_user_message_with_attachments(
+                            raw_content,
+                            attachments,
+                        )
+                    }
+                )
+        restored.append(adapter.restore_message(message))
+    return tuple(restored)

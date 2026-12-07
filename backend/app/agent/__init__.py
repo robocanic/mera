@@ -1,6 +1,10 @@
 """Frozen public surface of the Agent subsystem."""
 
-from backend.app.agent.context import ContextBuildError, build_context
+from backend.app.agent.context import (
+    ContextBuildError,
+    build_context,
+    format_user_message_with_attachments,
+)
 from backend.app.agent.contracts import (
     BaseAgentEventSink,
     BaseAgentEventSinkFactory,
@@ -17,6 +21,7 @@ from backend.app.agent.models import (
     AgentLoopLaunchRequest,
     AgentStatus,
     InternalAgentEvent,
+    InternalFileCreated,
     InternalMessagePersisted,
     InternalToolCompleted,
     InternalToolFailed,
@@ -56,6 +61,7 @@ __all__ = [
     "CompatibilityProfile",
     "ContextBuildError",
     "InternalAgentEvent",
+    "InternalFileCreated",
     "InternalMessagePersisted",
     "InternalToolCompleted",
     "InternalToolFailed",
@@ -78,4 +84,5 @@ __all__ = [
     "TurnTerminalSummary",
     "TurnUsage",
     "build_context",
+    "format_user_message_with_attachments",
 ]

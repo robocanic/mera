@@ -595,6 +595,27 @@ class FileService:
                 now=self._now(),
             )
 
+    async def list_active_uploads_for_messages(
+        self,
+        *,
+        user_id: int,
+        conversation_id: int,
+        message_ids: Sequence[int],
+    ) -> dict[int, tuple[FileRecord, ...]]:
+        if not message_ids:
+            return {}
+        async with read_only_scope(self._session_factory) as session:
+            records = await FileRepository(session).list_active_uploads_for_messages(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                message_ids=message_ids,
+            )
+        grouped: dict[int, list[FileRecord]] = {}
+        for record in records:
+            if record.message_id is not None:
+                grouped.setdefault(record.message_id, []).append(record)
+        return {msg_id: tuple(items) for msg_id, items in grouped.items()}
+
     async def get_file(self, *, user_id: int, file_id: int) -> FileRecord:
         async with read_only_scope(self._session_factory) as session:
             record = await FileRepository(session).get_normal_for_user(user_id, file_id)

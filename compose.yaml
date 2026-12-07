@@ -65,6 +65,25 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  minio:
+    image: ${MERA_MINIO_IMAGE:-minio/minio:latest}
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MERA_MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MERA_MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "${MERA_MINIO_API_PORT:-9000}:9000"
+      - "${MERA_MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - mera_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
   app:
     build:
       context: .
@@ -116,3 +135,4 @@ volumes:
   mera_postgres_data:
   mera_redis_data:
   mera_opensandbox_data:
+  mera_minio_data:

@@ -56,11 +56,11 @@ async def test_executor_injects_server_context_and_snapshot_preserves_schema() -
 
     assert result.content == '{"data":{"echo":"hello"},"ok":true}'
     assert trace.entries == ["echo:hello"]
-    assert trace.contexts == [exec_context]
+    assert trace.contexts == [exec_context.model_copy(update={"tool_call_id": "call_echo"})]
     assert tool.args_schema is FakeToolArguments
     schema_props = tool.tool_call_schema.model_json_schema()["properties"]
     assert "value" in schema_props
-    for reserved in ("user_id", "conversation_id", "request_message_id", "turn_id"):
+    for reserved in ("user_id", "conversation_id", "request_message_id", "turn_id", "tool_call_id"):
         assert reserved not in schema_props
 
 

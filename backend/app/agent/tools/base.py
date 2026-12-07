@@ -24,6 +24,7 @@ RESERVED_CONTEXT_FIELDS = frozenset(
         "conversation_id",
         "request_message_id",
         "turn_id",
+        "tool_call_id",
     }
 )
 
@@ -123,6 +124,7 @@ class ToolOutput(BaseModel):
     data: JsonValue | None = None
     error: ToolErrorPayload | None = None
     meta: dict[str, JsonValue] | None = None
+    created_file_ids: tuple[int, ...] = ()
 
     @model_validator(mode="after")
     def validate_envelope_shape(self) -> "ToolOutput":
@@ -160,9 +162,15 @@ class ToolOutput(BaseModel):
         data: JsonValue,
         *,
         meta: dict[str, JsonValue] | None = None,
+        created_file_ids: tuple[int, ...] = (),
     ) -> "ToolOutput":
         """Build a canonical successful ToolOutput envelope."""
-        return cls(ok=True, data=data, meta=meta)
+        return cls(
+            ok=True,
+            data=data,
+            meta=meta,
+            created_file_ids=created_file_ids,
+        )
 
     @classmethod
     def failure(

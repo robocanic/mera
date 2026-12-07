@@ -9,7 +9,7 @@ import math
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator, Callable, Mapping
 from datetime import UTC, datetime
-from typing import Literal, override
+from typing import TYPE_CHECKING, Literal, override
 
 from backend.app.agent.context import ContextBuildError, build_context
 from backend.app.agent.contracts import (
@@ -35,6 +35,7 @@ from backend.app.agent.middleware.tool_execution import (
 from backend.app.agent.models import (
     AgentExecutionContext,
     InternalAgentEvent,
+    InternalFileCreated,
     InternalMessagePersisted,
     InternalToolCompleted,
     InternalToolFailed,
@@ -57,6 +58,7 @@ from backend.app.schemas import (
     ChatCompletionDelta,
     ChunkToolCall,
     ChunkToolFunction,
+    FileCreatedData,
     FinishReason,
     LoopCompletedData,
     LoopFailedData,
@@ -79,6 +81,10 @@ from langchain_core.messages import (
     HumanMessage,
     ToolMessage,
 )
+
+if TYPE_CHECKING:
+    from backend.app.db import FileRecord
+    from backend.app.services.files import FileService
 
 _LOGGER = logging.getLogger(__name__)
 _STREAM_MODES: tuple[Literal["messages", "updates", "custom"], ...] = (
@@ -132,6 +138,7 @@ class AgentRunner:
         lease_owner: str | None = None,
         lease_ttl_seconds: float = 60.0,
         lease_heartbeat_interval_seconds: float = 20.0,
+        file_service: FileService | None = None,
     ) -> None:
         if context_message_limit < 1:
             raise ValueError("context_message_limit must be positive")
@@ -164,6 +171,7 @@ class AgentRunner:
         self._lease_owner = lease_owner
         self._lease_ttl_seconds = lease_ttl_seconds
         self._lease_heartbeat_interval_seconds = lease_heartbeat_interval_seconds
+        self._file_service = file_service
 
     async def run(
         self,
@@ -232,10 +240,24 @@ class AgentRunner:
         try:
             await outbound.append(self._loop_started(context))
             persisted_context = await self._persistence.load_context(context)
+            attachments_by_message_id: Mapping[int, tuple[FileRecord, ...]] | None = None
+            if self._file_service is not None:
+                user_message_ids = tuple(
+                    msg.id for msg in persisted_context if msg.role is MessageRole.USER
+                )
+                if user_message_ids:
+                    attachments_by_message_id = (
+                        await self._file_service.list_active_uploads_for_messages(
+                            user_id=context.user_id,
+                            conversation_id=context.conversation_id,
+                            message_ids=user_message_ids,
+                        )
+                    )
             initial_messages = build_context(
                 persisted_context,
                 adapter=self._provider_adapter,
                 message_limit=self._context_message_limit,
+                attachments_by_message_id=attachments_by_message_id,
             )
             model = self._provider_adapter.create_model(self._provider_config)
             tools = self._tool_registry.snapshot(context)
@@ -246,6 +268,7 @@ class AgentRunner:
                 persistence=self._persistence,
                 coordinator=ParallelToolCoordinator(),
                 has_side_effects=self._tool_registry.has_side_effects,
+                file_service=self._file_service,
             )
             limits = LimitMiddleware(
                 max_model_calls=self._max_model_calls,
@@ -611,6 +634,15 @@ class AgentRunner:
                     message="The tool could not complete the request.",
                 ),
             )
+        if isinstance(value, InternalFileCreated):
+            return self._agent_event(
+                context,
+                AgentEventType.FILE_CREATED,
+                FileCreatedData(
+                    tool_call_id=value.tool_call_id,
+                    file=value.file,
+                ),
+            )
         raise AgentPersistenceError(
             "agent_internal_event_invalid",
             "The Agent runtime returned an unknown internal event.",
@@ -626,6 +658,7 @@ class AgentRunner:
             | ToolStartedData
             | ToolCompletedData
             | ToolFailedData
+            | FileCreatedData
             | LoopCompletedData
             | LoopFailedData
         ),

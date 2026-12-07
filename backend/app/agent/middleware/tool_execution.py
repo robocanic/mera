@@ -6,7 +6,7 @@ import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from backend.app.agent.contracts import (
     BaseMessagePersistence,
@@ -21,6 +21,7 @@ from backend.app.agent.middleware._common import (
 from backend.app.agent.models import (
     AgentExecutionContext,
     InternalAgentEvent,
+    InternalFileCreated,
     InternalMessagePersisted,
     InternalToolCompleted,
     InternalToolFailed,
@@ -34,11 +35,15 @@ from backend.app.agent.tools.base import (
     tool_error_result,
 )
 from backend.app.agent.tools.parallel import ParallelToolBatch, ParallelToolCoordinator
+from backend.app.schemas.file import FileSummary
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.types import Command
 from pydantic import ValidationError
+
+if TYPE_CHECKING:
+    from backend.app.services.files import FileService
 
 _INVALID_ARGUMENTS_RESULT = tool_error_result(ToolErrorCode.INVALID_ARGUMENTS)
 
@@ -73,12 +78,14 @@ class ToolExecutionMiddleware(AgentMiddleware[AgentState[None], None]):
         persistence: BaseMessagePersistence,
         coordinator: ParallelToolCoordinator,
         has_side_effects: Callable[[str], bool] | None = None,
+        file_service: FileService | None = None,
     ) -> None:
         self._context = context
         self._executor = executor
         self._persistence = persistence
         self._coordinator = coordinator
         self._has_side_effects = has_side_effects
+        self._file_service = file_service
         self._pending: dict[str, _PendingToolCall] = {}
 
     def register_batch(self, message: AIMessage) -> None:
@@ -225,6 +232,25 @@ class ToolExecutionMiddleware(AgentMiddleware[AgentState[None], None]):
                 )
             )
         write_internal_event(terminal_event)
+        if result.success and result.created_file_ids and self._file_service is not None:
+            updated_files = await self._file_service.backfill_artifact_message_id(
+                user_id=self._context.user_id,
+                conversation_id=self._context.conversation_id,
+                turn_id=self._context.turn_id,
+                file_ids=result.created_file_ids,
+                message_id=persisted.id,
+            )
+            if batch.is_aborted:
+                return
+            for file_record in updated_files:
+                write_internal_event(
+                    InternalAgentEvent(
+                        root=InternalFileCreated(
+                            tool_call_id=invocation.tool_call_id,
+                            file=FileSummary.from_record(file_record),
+                        )
+                    )
+                )
 
 
 class ToolExecutionStateError(AgentFatalError):
