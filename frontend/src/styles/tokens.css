@@ -74,6 +74,7 @@
   --radius-xl: 1.25rem;
   --radius-pill: 999px;
   --sidebar-width: 15.75rem;
+  --inspector-width: clamp(22rem, 34vw, 34rem);
   --content-width: 46.25rem;
 
   /* Elevation & Motion */

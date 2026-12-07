@@ -619,9 +619,11 @@ function makeTurnViewModel(
       sequence_no: "1",
       role: "user",
       content: "Hello",
+      attachments: [],
       created_at: "2026-07-26T00:00:00Z",
     },
     final_message: null,
+    artifacts: [],
     messages: options.messages ?? [],
     messagesLoaded: true,
   };

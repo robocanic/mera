@@ -3,6 +3,7 @@ import {
   type CompletionId,
   type ConversationError,
   type EntityId,
+  type FileSummary,
   type FinishReason,
   INITIAL_REDIS_STREAM_ID,
   type LoopCompletedData,
@@ -64,6 +65,11 @@ export type ConversationStreamState = Readonly<{
 
 export type StreamEffect =
   | Readonly<{ type: "persist_message"; message: PublicStreamMessage }>
+  | Readonly<{
+      type: "file_created";
+      toolCallId: string | null;
+      file: FileSummary;
+    }>
   | Readonly<{ type: "complete_turn"; data: LoopCompletedData }>
   | Readonly<{ type: "fail_turn"; data: LoopFailedData }>
   | Readonly<{ type: "reload_turn" }>
@@ -283,6 +289,17 @@ function applyAgentEvent(
           })),
         },
         effects: [],
+      };
+    case "agent.file.created":
+      return {
+        state,
+        effects: [
+          {
+            type: "file_created",
+            toolCallId: event.data.tool_call_id,
+            file: event.data.file,
+          },
+        ],
       };
     case "agent.loop.completed":
       return {

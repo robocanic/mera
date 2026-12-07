@@ -8,9 +8,10 @@ export async function submitComposerDraft(
   maxLength: number,
   disabled: boolean,
   onSend: (content: string) => Promise<void>,
+  hasFiles = false,
 ): Promise<ComposerSubmissionResult> {
   const content = draft.trim();
-  if (content.length === 0) {
+  if (content.length === 0 && !hasFiles) {
     return {
       clearDraft: false,
       error: "请输入消息后再发送。",

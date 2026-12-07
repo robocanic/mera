@@ -28,7 +28,10 @@ export type ConversationStreamingFacade = Readonly<{
   isStreamReset: ComputedRef<boolean>;
   inputEnabled: ComputedRef<boolean>;
   isStreamingConversation: (conversationId: EntityId) => boolean;
-  send: (content: string) => Promise<TurnSubmissionResponse>;
+  send: (
+    content: string,
+    fileIds?: readonly EntityId[],
+  ) => Promise<TurnSubmissionResponse>;
   selectConversation: (conversationId: EntityId) => Promise<void>;
   loadOlderTurns: () => Promise<void>;
   retryTurnMessages: () => Promise<void>;
@@ -104,9 +107,21 @@ export function useConversationStreaming(): ConversationStreamingFacade {
     );
   }
 
-  async function send(content: string): Promise<TurnSubmissionResponse> {
+  async function send(
+    content: string,
+    fileIds?: readonly EntityId[],
+  ): Promise<TurnSubmissionResponse> {
     if (session.user === null) {
       throw new Error("A session is required before sending a message.");
+    }
+    if (fileIds !== undefined && fileIds.length > 0) {
+      return await stream.submitTurn(
+        conversations.current?.id ?? null,
+        content,
+        createClientMessageId(),
+        defaultConversationStreamRuntime,
+        fileIds,
+      );
     }
     return await stream.submitTurn(
       conversations.current?.id ?? null,

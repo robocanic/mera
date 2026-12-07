@@ -3,7 +3,13 @@ import { computed, onBeforeUnmount, ref } from "vue";
 import { AlertCircle, Check, Copy, Info } from "@lucide/vue";
 
 import { notifyError, resolveCodeError } from "@/errors";
-import type { ConversationError, EntityId, TurnStatus, TurnUsage } from "@/types";
+import type {
+  ConversationError,
+  EntityId,
+  FileSummary,
+  TurnStatus,
+  TurnUsage,
+} from "@/types";
 
 import type {
   MessageListAgentLoopItem,
@@ -11,6 +17,7 @@ import type {
   MessageListToolEntry,
 } from "./message-list-model";
 import AppBrandMark from "./AppBrandMark.vue";
+import AppFileCard from "./AppFileCard.vue";
 import AppMarkdown from "./AppMarkdown.vue";
 import AppToolStepGroup from "./AppToolStepGroup.vue";
 
@@ -19,6 +26,7 @@ const props = withDefaults(
     turnId?: EntityId;
     requestMessageId: string;
     items: readonly MessageListAgentLoopItem[];
+    artifacts?: readonly FileSummary[];
     streaming: boolean;
     turnStatus?: TurnStatus;
     error?: ConversationError | null;
@@ -26,11 +34,16 @@ const props = withDefaults(
   }>(),
   {
     turnId: "",
+    artifacts: () => [],
     turnStatus: "completed",
     error: null,
     usage: null,
   },
 );
+
+const emit = defineEmits<{
+  previewFile: [file: FileSummary];
+}>();
 
 type AssistantSegment = Readonly<{
   kind: "assistant";
@@ -44,14 +57,93 @@ type ToolSegment = Readonly<{
   tools: readonly MessageListToolEntry[];
 }>;
 
-type AgentLoopSegment = AssistantSegment | ToolSegment;
+type FileCardSegment = Readonly<{
+  kind: "file-card";
+  key: string;
+  state: "saving" | "ready" | "failed";
+  file: FileSummary | null;
+  filename: string | null;
+  errorMessage: string | null;
+}>;
+
+type AgentLoopSegment = AssistantSegment | ToolSegment | FileCardSegment;
 
 const copied = ref(false);
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
+function parsePersistTargetFilename(argumentsText: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(argumentsText);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+    const record = parsed as Record<string, unknown>;
+    if (typeof record.filename === "string" && record.filename.trim().length > 0) {
+      return record.filename.trim();
+    }
+    if (typeof record.path === "string" && record.path.trim().length > 0) {
+      const normalized = record.path.trim().replace(/\\/gu, "/");
+      const parts = normalized.split("/").filter((part) => part.length > 0);
+      return parts[parts.length - 1] ?? null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function parsePersistResultEnvelope(
+  resultText: string | null,
+): Readonly<{ ok: boolean; fileId: string | null; errorCode: string | null }> | null {
+  if (resultText === null) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(resultText);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+    const record = parsed as Record<string, unknown>;
+    if (record.ok === true) {
+      const data =
+        typeof record.data === "object" && record.data !== null
+          ? (record.data as Record<string, unknown>)
+          : null;
+      return {
+        ok: true,
+        fileId: typeof data?.file_id === "string" ? data.file_id : null,
+        errorCode: null,
+      };
+    }
+    if (record.ok === false) {
+      const error =
+        typeof record.error === "object" && record.error !== null
+          ? (record.error as Record<string, unknown>)
+          : null;
+      return {
+        ok: false,
+        fileId: null,
+        errorCode: typeof error?.code === "string" ? error.code : "tool_execution_failed",
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 const segments = computed<readonly AgentLoopSegment[]>(() => {
   const result: AgentLoopSegment[] = [];
   let pendingTools: MessageListToolEntry[] = [];
+  const artifactsByToolCallId = new Map<string, FileSummary>();
+  const artifactsById = new Map<string, FileSummary>();
+  for (const artifact of props.artifacts) {
+    artifactsById.set(artifact.id, artifact);
+    if (artifact.tool_call_id !== null) {
+      artifactsByToolCallId.set(artifact.tool_call_id, artifact);
+    }
+  }
+  const renderedArtifactIds = new Set<string>();
 
   function flushTools(): void {
     const first = pendingTools[0];
@@ -68,6 +160,50 @@ const segments = computed<readonly AgentLoopSegment[]>(() => {
 
   for (const item of props.items) {
     if (item.kind === "tool") {
+      if (item.name === "persist_and_show_file") {
+        flushTools();
+        const envelope = parsePersistResultEnvelope(item.result);
+        const matchedArtifact =
+          artifactsByToolCallId.get(item.toolCallId) ??
+          (envelope?.fileId !== null && envelope?.fileId !== undefined
+            ? artifactsById.get(envelope.fileId)
+            : undefined) ??
+          null;
+        if (matchedArtifact !== null) {
+          renderedArtifactIds.add(matchedArtifact.id);
+          result.push({
+            kind: "file-card",
+            key: `file-card:${item.toolCallId}`,
+            state: "ready",
+            file: matchedArtifact,
+            filename: matchedArtifact.filename,
+            errorMessage: null,
+          });
+        } else if (
+          item.status === "failed" ||
+          (envelope !== null && !envelope.ok)
+        ) {
+          const code = item.errorCode ?? envelope?.errorCode ?? "tool_execution_failed";
+          result.push({
+            kind: "file-card",
+            key: `file-card:${item.toolCallId}`,
+            state: "failed",
+            file: null,
+            filename: parsePersistTargetFilename(item.argumentsText),
+            errorMessage: resolveCodeError(code, "tool_execution").message,
+          });
+        } else {
+          result.push({
+            kind: "file-card",
+            key: `file-card:${item.toolCallId}`,
+            state: "saving",
+            file: null,
+            filename: parsePersistTargetFilename(item.argumentsText),
+            errorMessage: null,
+          });
+        }
+        continue;
+      }
       pendingTools.push(item);
       continue;
     }
@@ -75,6 +211,20 @@ const segments = computed<readonly AgentLoopSegment[]>(() => {
     result.push({ kind: "assistant", key: item.key, item });
   }
   flushTools();
+
+  for (const artifact of props.artifacts) {
+    if (renderedArtifactIds.has(artifact.id)) {
+      continue;
+    }
+    result.push({
+      kind: "file-card",
+      key: `artifact:${artifact.id}`,
+      state: "ready",
+      file: artifact,
+      filename: artifact.filename,
+      errorMessage: null,
+    });
+  }
   return result;
 });
 
@@ -157,7 +307,19 @@ onBeforeUnmount(() => {
                 正在思考<span aria-hidden="true">…</span>
               </p>
             </section>
-            <AppToolStepGroup v-else :tools="segment.tools" />
+            <AppToolStepGroup
+              v-else-if="segment.kind === 'tools'"
+              :tools="segment.tools"
+            />
+            <div v-else class="agent-loop__file-card">
+              <AppFileCard
+                :state="segment.state"
+                :file="segment.file"
+                :filename="segment.filename"
+                :error-message="segment.errorMessage"
+                @preview="emit('previewFile', $event)"
+              />
+            </div>
           </template>
           <p
             v-if="props.streaming && props.items.length === 0"

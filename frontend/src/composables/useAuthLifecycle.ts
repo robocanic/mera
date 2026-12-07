@@ -10,6 +10,7 @@ import {
   configureSessionEndedHandler,
   useConversationStore,
   useConversationStreamStore,
+  useFileStore,
   useSessionStore,
   useTurnStore,
 } from "@/stores";
@@ -47,6 +48,7 @@ export function createAuthLifecycle(
     useConversationStreamStore().stop();
     useConversationStore().reset();
     useTurnStore().clearAll();
+    useFileStore().resetAll();
     session.markAnonymous();
     const redirect = sanitizeRedirect(
       redirectPath ?? router.currentRoute.value.fullPath,

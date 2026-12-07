@@ -8,7 +8,7 @@ import type {
   ToolDisplay,
   TurnViewModel,
 } from "@/stores";
-import type { EntityId } from "@/types";
+import type { EntityId, FileSummary } from "@/types";
 
 import AppAgentLoop from "./AppAgentLoop.vue";
 import AppEmptyStage from "./AppEmptyStage.vue";
@@ -40,6 +40,7 @@ const emit = defineEmits<{
   "load-older": [];
   quickPrompt: [prompt: string];
   retryMessages: [];
+  previewFile: [file: FileSummary];
 }>();
 
 const entries = computed(() =>
@@ -141,16 +142,20 @@ const {
             v-if="entry.kind === 'user'"
             :message-id="entry.messageId"
             :content="entry.content"
+            :attachments="entry.attachments"
+            @preview-file="emit('previewFile', $event)"
           />
           <AppAgentLoop
             v-else
             :turn-id="entry.turnId"
             :request-message-id="entry.requestMessageId"
             :items="entry.items"
+            :artifacts="entry.artifacts"
             :streaming="entry.streaming"
             :turn-status="entry.turnStatus"
             :error="entry.error"
             :usage="entry.usage"
+            @preview-file="emit('previewFile', $event)"
           />
         </template>
       </div>

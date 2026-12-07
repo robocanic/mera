@@ -1,6 +1,8 @@
 import {
   type EntityId,
+  type FileSummary,
   parseEntityId,
+  parseFileSummary,
   parseNullableTurnUsage,
   parseTurnStepMessageResponse,
   readNullableDateTime,
@@ -14,6 +16,7 @@ import {
   readLiteral,
   readNonEmptyString,
   readNonNegativeInteger,
+  readNullableString,
   readRecord,
   readString,
   type UnknownRecord,
@@ -40,6 +43,7 @@ export const AGENT_EVENT_TYPES = [
   "agent.tool.started",
   "agent.tool.completed",
   "agent.tool.failed",
+  "agent.file.created",
   "agent.loop.completed",
   "agent.loop.failed",
   "agent.stream.reset",
@@ -132,6 +136,16 @@ export type AgentToolFailed = AgentEnvelopeBase<
   }>
 >;
 
+export type FileCreatedData = Readonly<{
+  tool_call_id: string | null;
+  file: FileSummary;
+}>;
+
+export type AgentFileCreated = AgentEnvelopeBase<
+  "agent.file.created",
+  FileCreatedData
+>;
+
 export type LoopCompletedData = Readonly<{
   final_message_id: EntityId;
   usage: TurnUsage | null;
@@ -172,6 +186,7 @@ export type AgentEventEnvelope =
   | AgentToolStarted
   | AgentToolCompleted
   | AgentToolFailed
+  | AgentFileCreated
   | AgentLoopCompleted
   | AgentLoopFailed
   | AgentStreamReset;
@@ -398,6 +413,19 @@ export function parseAgentEventEnvelope(value: unknown): AgentEventEnvelope {
           message_id: parseEntityId(data.message_id, "agent event.data.message_id"),
           code: readNonEmptyString(data.code, "agent event.data.code"),
           message: readNonEmptyString(data.message, "agent event.data.message"),
+        },
+      };
+    case "agent.file.created":
+      assertOnlyKeys(data, ["tool_call_id", "file"], "agent event.data");
+      return {
+        ...common,
+        type,
+        data: {
+          tool_call_id: readNullableString(
+            data.tool_call_id,
+            "agent event.data.tool_call_id",
+          ),
+          file: parseFileSummary(data.file, "agent event.data.file"),
         },
       };
     case "agent.loop.completed":

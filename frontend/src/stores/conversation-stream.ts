@@ -19,6 +19,7 @@ import {
 } from "@/types";
 
 import { useConversationStore } from "./conversations";
+import { useFileStore } from "./files";
 import {
   type ConversationStreamState,
   createConversationStreamState,
@@ -77,16 +78,30 @@ export const useConversationStreamStore = defineStore("conversationStream", {
       content: string,
       clientMessageId: string,
       runtime: ConversationStreamRuntime = defaultConversationStreamRuntime,
+      fileIds?: readonly EntityId[],
     ): Promise<TurnSubmissionResponse> {
       this.stop();
-      const result = await runtime.api.submitConversationTurn({
-        conversation_id: conversationId,
-        content,
-        client_message_id: clientMessageId,
-      });
+      const payload =
+        fileIds !== undefined && fileIds.length > 0
+          ? {
+              conversation_id: conversationId,
+              content,
+              client_message_id: clientMessageId,
+              file_ids: fileIds,
+            }
+          : {
+              conversation_id: conversationId,
+              content,
+              client_message_id: clientMessageId,
+            };
+      const result = await runtime.api.submitConversationTurn(payload);
       const conversations = useConversationStore();
       const turns = useTurnStore();
+      const files = useFileStore();
       turns.upsertTurn(result.turn);
+      for (const attachment of result.turn.user_message.attachments) {
+        files.upsertFile(result.conversation.id, attachment);
+      }
       conversations.acceptSubmitted(result.conversation);
       if (result.turn.turn_status === "running") {
         this.startTurn(
@@ -274,6 +289,10 @@ export const useConversationStreamStore = defineStore("conversationStream", {
         switch (effect.type) {
           case "persist_message":
             turns.appendStepMessage(conversationId, turnId, effect.message);
+            break;
+          case "file_created":
+            turns.appendArtifact(conversationId, turnId, effect.file);
+            useFileStore().upsertFile(conversationId, effect.file);
             break;
           case "complete_turn":
             turns.markTurnCompleted(conversationId, turnId, effect.data);

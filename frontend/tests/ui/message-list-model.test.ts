@@ -348,9 +348,11 @@ function turnViewModel(
       sequence_no: "1",
       role: "user",
       content: options.userContent ?? "Hello",
+      attachments: [],
       created_at: "2026-07-26T00:00:00Z",
     },
     final_message: options.finalMessage ?? null,
+    artifacts: [],
     messages: options.messages ?? [],
     messagesLoaded: options.messagesLoaded ?? true,
   };

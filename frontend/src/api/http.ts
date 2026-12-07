@@ -5,6 +5,14 @@ import type {
   ConversationSubmitRequest,
   ConversationUpdate,
   EntityId,
+  FileListQuery,
+  FileListResponse,
+  FileSummary,
+  FileUploadCompleteRequest,
+  FileUploadInitRequest,
+  FileUploadInitResponse,
+  FileUploadPartsRequest,
+  FileUploadPartsResponse,
   LoginRequest,
   RegisterRequest,
   TurnListResponse,
@@ -30,6 +38,7 @@ import {
   type ListQuery,
   createConversationsApi,
 } from "./conversations";
+import { type FilesApi, createFilesApi } from "./files";
 import { type TurnsApi, createTurnsApi } from "./turns";
 
 export {
@@ -57,9 +66,10 @@ export function configureBrowserApiAuthentication(
   browserCsrfRefresher = context.refreshCsrfToken;
 }
 
-export class ApiClient {
+export class ApiClient implements FilesApi {
   readonly #authApi: AuthApi;
   readonly #conversationsApi: ConversationsApi;
+  readonly #filesApi: FilesApi;
   readonly #turnsApi: TurnsApi;
 
   public constructor(
@@ -72,6 +82,7 @@ export class ApiClient {
     const core = new HttpClientCore(transport, auth);
     this.#authApi = createAuthApi(core);
     this.#conversationsApi = createConversationsApi(core);
+    this.#filesApi = createFilesApi(core);
     this.#turnsApi = createTurnsApi(core);
   }
 
@@ -159,6 +170,45 @@ export class ApiClient {
     signal?: AbortSignal,
   ): Promise<TurnMessagesResponse> {
     return this.#turnsApi.listTurnMessages(conversationId, turnIds, signal);
+  }
+
+  public initFileUpload(
+    input: FileUploadInitRequest,
+    signal?: AbortSignal,
+  ): Promise<FileUploadInitResponse> {
+    return this.#filesApi.initFileUpload(input, signal);
+  }
+
+  public presignUploadParts(
+    fileId: EntityId,
+    input: FileUploadPartsRequest,
+    signal?: AbortSignal,
+  ): Promise<FileUploadPartsResponse> {
+    return this.#filesApi.presignUploadParts(fileId, input, signal);
+  }
+
+  public completeFileUpload(
+    fileId: EntityId,
+    input: FileUploadCompleteRequest = {},
+    signal?: AbortSignal,
+  ): Promise<FileSummary> {
+    return this.#filesApi.completeFileUpload(fileId, input, signal);
+  }
+
+  public listConversationFiles(
+    conversationId: EntityId,
+    query: FileListQuery = {},
+    signal?: AbortSignal,
+  ): Promise<FileListResponse> {
+    return this.#filesApi.listConversationFiles(conversationId, query, signal);
+  }
+
+  public getFile(fileId: EntityId, signal?: AbortSignal): Promise<FileSummary> {
+    return this.#filesApi.getFile(fileId, signal);
+  }
+
+  public deleteFile(fileId: EntityId, signal?: AbortSignal): Promise<void> {
+    return this.#filesApi.deleteFile(fileId, signal);
   }
 }
 

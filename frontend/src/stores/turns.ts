@@ -4,6 +4,7 @@ import { type ApiClient, apiClient } from "@/api";
 import { resolveUserError } from "@/errors";
 import type {
   EntityId,
+  FileSummary,
   LoopCompletedData,
   LoopFailedData,
   OpaqueCursor,
@@ -435,6 +436,45 @@ export const useTurnStore = defineStore("turns", {
             }
           : turn,
       );
+    },
+    appendArtifact(
+      conversationId: EntityId,
+      turnId: EntityId,
+      file: FileSummary,
+    ): void {
+      const bucket = this.buckets[conversationId];
+      if (bucket === undefined) {
+        return;
+      }
+      bucket.items = bucket.items.map((turn) => {
+        if (turn.id !== turnId) {
+          return turn;
+        }
+        const remaining = turn.artifacts.filter((item) => item.id !== file.id);
+        return {
+          ...turn,
+          artifacts: [...remaining, file],
+        };
+      });
+    },
+    removeFileFromConversation(
+      conversationId: EntityId,
+      fileId: EntityId,
+    ): void {
+      const bucket = this.buckets[conversationId];
+      if (bucket === undefined) {
+        return;
+      }
+      bucket.items = bucket.items.map((turn) => ({
+        ...turn,
+        user_message: {
+          ...turn.user_message,
+          attachments: turn.user_message.attachments.filter(
+            (item) => item.id !== fileId,
+          ),
+        },
+        artifacts: turn.artifacts.filter((item) => item.id !== fileId),
+      }));
     },
     applyTurnUsage(
       conversationId: EntityId,

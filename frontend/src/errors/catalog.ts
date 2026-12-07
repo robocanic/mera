@@ -18,7 +18,11 @@ export type ErrorContext =
   | "turn_execution"
   | "tool_execution"
   | "stream"
-  | "copy";
+  | "copy"
+  | "file_upload"
+  | "file_list"
+  | "file_delete"
+  | "file_preview";
 
 export type UserFacingError = Readonly<{
   code: string;
@@ -264,6 +268,54 @@ const ERROR_CATALOG: Readonly<Record<string, CatalogEntry>> = {
     message: "当前操作不被支持。",
     retryable: false,
   },
+
+  // File Storage & Direct Upload
+  storage_disabled: {
+    message: "当前环境未启用文件存储功能。",
+    severity: "warning",
+    retryable: false,
+  },
+  storage_unavailable: {
+    message: "对象存储服务暂时不可用，请稍后重试。",
+    retryable: true,
+  },
+  storage_cors_etag_missing: {
+    message: "直传存储未返回 ETag 响应头，请检查对象存储 CORS ExposeHeaders 配置。",
+    retryable: false,
+  },
+  file_not_found: {
+    message: "该文件不存在或已被删除。",
+    retryable: false,
+  },
+  file_too_large: {
+    message: "文件体积超出单文件上传上限。",
+    retryable: false,
+  },
+  file_quota_exceeded: {
+    message: "文件数量或暂存配额已达上限，请先清理不需要的文件。",
+    severity: "warning",
+    retryable: false,
+  },
+  file_upload_incomplete: {
+    message: "文件尚未完成上传，请重新上传后再试。",
+    retryable: true,
+  },
+  file_upload_expired: {
+    message: "本次上传会话已过期，请重新上传文件。",
+    retryable: true,
+  },
+  invalid_file_range: {
+    message: "请求的文件字节区间无效。",
+    retryable: false,
+  },
+  invalid_file_attachments: {
+    message: "单条消息附带的文件数量超出上限。",
+    retryable: false,
+  },
+  invalid_upload_parts: {
+    message: "分片上传参数无效，请重新上传。",
+    retryable: true,
+  },
 };
 
 const CONTEXT_OVERRIDES: Readonly<
@@ -343,6 +395,10 @@ const CONTEXT_FALLBACKS: Readonly<Record<ErrorContext, string>> = {
   tool_execution: "工具执行失败，未能获取结果。",
   stream: "实时连接出现异常，正在尝试恢复。",
   copy: "复制失败，请检查浏览器剪贴板权限。",
+  file_upload: "文件上传失败，请检查网络或存储配置后重试。",
+  file_list: "无法加载对话文件列表，请稍后重试。",
+  file_delete: "无法删除该文件，请稍后重试。",
+  file_preview: "无法加载文件预览内容，请稍后重试。",
 };
 
 export function isSilentError(error: unknown): boolean {

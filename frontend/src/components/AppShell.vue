@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import {
   Menu,
   PanelLeftClose,
@@ -32,6 +33,9 @@ const mobileOpen = defineModel<boolean>("mobileOpen", { required: true });
 const sidebarCollapsed = defineModel<boolean>("sidebarCollapsed", {
   required: true,
 });
+const inspectorOpen = defineModel<boolean>("inspectorOpen", {
+  default: false,
+});
 
 defineSlots<{
   sidebar: () => unknown;
@@ -39,7 +43,27 @@ defineSlots<{
   banner?: () => unknown;
   default: () => unknown;
   composer?: () => unknown;
+  inspector?: () => unknown;
 }>();
+
+const isCompactViewport = ref(false);
+let mediaQuery: MediaQueryList | null = null;
+
+function handleViewportChange(event: MediaQueryListEvent): void {
+  isCompactViewport.value = event.matches;
+}
+
+onMounted(() => {
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    mediaQuery = window.matchMedia("(max-width: 1024px)");
+    isCompactViewport.value = mediaQuery.matches;
+    mediaQuery.addEventListener("change", handleViewportChange);
+  }
+});
+
+onBeforeUnmount(() => {
+  mediaQuery?.removeEventListener("change", handleViewportChange);
+});
 
 function handleCreateFromHeader(): void {
   mobileOpen.value = false;
@@ -58,6 +82,8 @@ function handleOpenShortcuts(): void {
     :class="{
       'app-shell--sidebar-collapsed': sidebarCollapsed,
       'app-shell--empty-stage': emptyStage,
+      'app-shell--has-inspector': Boolean($slots.inspector),
+      'app-shell--inspector-open': Boolean($slots.inspector) && inspectorOpen,
     }"
     data-testid="desktop-layout"
   >
@@ -148,6 +174,18 @@ function handleOpenShortcuts(): void {
       </footer>
     </main>
 
+    <aside
+      v-if="$slots.inspector && !isCompactViewport"
+      class="app-shell__inspector"
+      :aria-hidden="!inspectorOpen"
+      aria-label="文件与预览"
+      data-testid="file-inspector"
+    >
+      <div class="app-shell__inspector-inner">
+        <slot name="inspector" />
+      </div>
+    </aside>
+
     <ElDrawer
       v-model="mobileOpen"
       class="app-shell__drawer"
@@ -170,6 +208,21 @@ function handleOpenShortcuts(): void {
           />
           <AppThemeToggle class="app-shell__theme-toggle" :size="16" />
         </footer>
+      </div>
+    </ElDrawer>
+
+    <ElDrawer
+      v-if="$slots.inspector && isCompactViewport"
+      v-model="inspectorOpen"
+      class="app-shell__drawer app-shell__inspector-drawer"
+      direction="rtl"
+      size="min(94vw, 28rem)"
+      :with-header="false"
+      aria-label="文件与预览"
+      data-testid="mobile-file-inspector"
+    >
+      <div class="app-shell__inspector-inner">
+        <slot name="inspector" />
       </div>
     </ElDrawer>
   </div>

@@ -10,16 +10,20 @@ import { ApiError } from "@/api";
 import { useConversationStreaming } from "@/composables";
 import { notifyError, notifyToast } from "@/errors";
 import {
+  type FileFilterKind,
   type StreamingAssistant,
   type ToolDisplay,
   type TurnViewModel,
   useConversationStore,
+  useFileStore,
   useSessionStore,
+  useTurnStore,
 } from "@/stores";
 import type {
   ConversationResponse,
   ConversationSummary,
   EntityId,
+  FileSummary,
 } from "@/types";
 
 export type WorkspaceStatus = Readonly<{
@@ -48,6 +52,18 @@ export type ConversationWorkspace = Readonly<{
   conversationNotFound: Ref<boolean>;
   inputEnabled: ComputedRef<boolean>;
   maxMessageLength: ComputedRef<number>;
+  storageEnabled: ComputedRef<boolean>;
+  maxUploadBytes: ComputedRef<number>;
+  maxAttachmentsPerMessage: ComputedRef<number>;
+  files: ComputedRef<readonly FileSummary[]>;
+  filteredFiles: ComputedRef<readonly FileSummary[]>;
+  loadingFiles: ComputedRef<boolean>;
+  hasMoreFiles: ComputedRef<boolean>;
+  loadingMoreFiles: ComputedRef<boolean>;
+  filesError: ComputedRef<string | null>;
+  fileFilterKind: ComputedRef<FileFilterKind>;
+  inspectorOpen: ComputedRef<boolean>;
+  selectedFile: ComputedRef<FileSummary | null>;
   status: ComputedRef<WorkspaceStatus | null>;
   submitting: Ref<boolean>;
   initialize: () => Promise<void>;
@@ -62,7 +78,18 @@ export type ConversationWorkspace = Readonly<{
   loadMore: () => Promise<void>;
   loadOlderTurns: () => Promise<void>;
   retryTurnMessages: () => Promise<void>;
-  sendMessage: (content: string) => Promise<void>;
+  sendMessage: (
+    content: string,
+    fileIds?: readonly EntityId[],
+  ) => Promise<void>;
+  openFilePreview: (file: FileSummary) => void;
+  selectFile: (file: FileSummary | null) => void;
+  toggleFileInspector: (open?: boolean) => void;
+  closeFileInspector: () => void;
+  setFileFilterKind: (kind: FileFilterKind) => void;
+  loadMoreFiles: () => Promise<void>;
+  reloadFiles: () => Promise<void>;
+  deleteFile: (file: FileSummary) => Promise<void>;
   recoverStream: () => Promise<void>;
   enterDraft: () => void;
   disconnect: () => void;
@@ -74,6 +101,8 @@ export function useConversationWorkspace(
 ): ConversationWorkspace {
   const session = useSessionStore();
   const conversations = useConversationStore();
+  const fileStore = useFileStore();
+  const turnStore = useTurnStore();
   const streaming = useConversationStreaming();
   const initialRoute = fallbackRoute ?? useRoute();
   const conversationNotFound = ref(false);
@@ -102,6 +131,36 @@ export function useConversationWorkspace(
   const maxMessageLength = computed(
     () => session.config?.max_message_length ?? 16_000,
   );
+  const storageEnabled = computed(
+    () => session.config?.storage_enabled ?? false,
+  );
+  const maxUploadBytes = computed(
+    () => session.config?.max_upload_bytes ?? 536_870_912,
+  );
+  const maxAttachmentsPerMessage = computed(
+    () => session.config?.max_attachments_per_message ?? 10,
+  );
+  const files = computed<readonly FileSummary[]>(() =>
+    fileStore.filesForConversation(currentId.value),
+  );
+  const filteredFiles = computed<readonly FileSummary[]>(() =>
+    fileStore.filteredFilesForConversation(currentId.value),
+  );
+  const loadingFiles = computed(() =>
+    fileStore.isLoadingForConversation(currentId.value),
+  );
+  const hasMoreFiles = computed(() =>
+    fileStore.hasMoreForConversation(currentId.value),
+  );
+  const loadingMoreFiles = computed(() =>
+    fileStore.isLoadingMoreForConversation(currentId.value),
+  );
+  const filesError = computed(() =>
+    fileStore.errorForConversation(currentId.value),
+  );
+  const fileFilterKind = computed(() => fileStore.filterKind);
+  const inspectorOpen = computed(() => fileStore.inspectorOpen);
+  const selectedFile = computed(() => fileStore.selectedFile);
   const status = computed<WorkspaceStatus | null>(() => {
     if (streaming.connectionState.value === "reconnecting") {
       return {
@@ -160,8 +219,12 @@ export function useConversationWorkspace(
         return;
       }
       conversationNotFound.value = false;
+      fileStore.resetSelection();
       try {
         await streaming.selectConversation(conversationId);
+        if (storageEnabled.value) {
+          void fileStore.loadForConversation(conversationId).catch(() => undefined);
+        }
       } catch (error: unknown) {
         if (token !== latestNavigationToken) {
           return;
@@ -190,6 +253,7 @@ export function useConversationWorkspace(
     invalidateNavigation();
     await navigationQueue;
     conversationNotFound.value = false;
+    fileStore.resetSelection();
     conversations.clearCurrent();
     await router.push("/");
   }
@@ -215,6 +279,7 @@ export function useConversationWorkspace(
     try {
       await conversations.remove(conversationId);
       streaming.clearConversationTurns(conversationId);
+      fileStore.clearConversation(conversationId);
       if (!removedCurrent) {
         return;
       }
@@ -247,7 +312,10 @@ export function useConversationWorkspace(
     await streaming.retryTurnMessages();
   }
 
-  async function sendMessage(content: string): Promise<void> {
+  async function sendMessage(
+    content: string,
+    fileIds?: readonly EntityId[],
+  ): Promise<void> {
     if (!inputEnabled.value) {
       const warning = "请等待当前回复完成后再发送消息。";
       notifyToast(warning, "warning");
@@ -256,7 +324,7 @@ export function useConversationWorkspace(
     submitting.value = true;
     const wasDraft = conversations.current === null;
     try {
-      const submission = await streaming.send(content);
+      const submission = await streaming.send(content, fileIds);
       conversationNotFound.value = false;
       if (wasDraft) {
         await router.replace(conversationPath(submission.conversation.id));
@@ -266,6 +334,71 @@ export function useConversationWorkspace(
       throw error;
     } finally {
       submitting.value = false;
+    }
+  }
+
+  function openFilePreview(file: FileSummary): void {
+    fileStore.openPreview(file);
+  }
+
+  function selectFile(file: FileSummary | null): void {
+    fileStore.selectFile(file);
+  }
+
+  function toggleFileInspector(open?: boolean): void {
+    fileStore.toggleInspector(open);
+    if (
+      fileStore.inspectorOpen &&
+      storageEnabled.value &&
+      currentId.value !== null &&
+      !fileStore.byConversation[currentId.value]?.loaded
+    ) {
+      void fileStore.loadForConversation(currentId.value).catch(() => undefined);
+    }
+  }
+
+  function closeFileInspector(): void {
+    fileStore.closeInspector();
+  }
+
+  function setFileFilterKind(kind: FileFilterKind): void {
+    fileStore.setFilterKind(kind);
+  }
+
+  async function loadMoreFiles(): Promise<void> {
+    const id = currentId.value;
+    if (id === null) {
+      return;
+    }
+    try {
+      await fileStore.loadMore(id);
+    } catch (error: unknown) {
+      notifyError(error, "file_list");
+    }
+  }
+
+  async function reloadFiles(): Promise<void> {
+    const id = currentId.value;
+    if (id === null || !storageEnabled.value) {
+      return;
+    }
+    try {
+      await fileStore.loadForConversation(id);
+    } catch (error: unknown) {
+      notifyError(error, "file_list");
+    }
+  }
+
+  async function deleteFile(file: FileSummary): Promise<void> {
+    const convId = file.conversation_id ?? currentId.value;
+    try {
+      await fileStore.deleteFile(file.id, convId);
+      if (convId !== null) {
+        turnStore.removeFileFromConversation(convId, file.id);
+      }
+    } catch (error: unknown) {
+      notifyError(error, "file_delete");
+      throw error;
     }
   }
 
@@ -285,6 +418,7 @@ export function useConversationWorkspace(
   function enterDraft(): void {
     invalidateNavigation();
     conversationNotFound.value = false;
+    fileStore.resetSelection();
     conversations.clearCurrent();
   }
 
@@ -304,6 +438,18 @@ export function useConversationWorkspace(
     conversationNotFound,
     inputEnabled,
     maxMessageLength,
+    storageEnabled,
+    maxUploadBytes,
+    maxAttachmentsPerMessage,
+    files,
+    filteredFiles,
+    loadingFiles,
+    hasMoreFiles,
+    loadingMoreFiles,
+    filesError,
+    fileFilterKind,
+    inspectorOpen,
+    selectedFile,
     status,
     submitting,
     initialize,
@@ -316,6 +462,14 @@ export function useConversationWorkspace(
     loadOlderTurns,
     retryTurnMessages,
     sendMessage,
+    openFilePreview,
+    selectFile,
+    toggleFileInspector,
+    closeFileInspector,
+    setFileFilterKind,
+    loadMoreFiles,
+    reloadFiles,
+    deleteFile,
     recoverStream,
     enterDraft,
     disconnect: invalidateNavigation,

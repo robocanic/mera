@@ -7,6 +7,7 @@ import type {
 import type {
   ConversationError,
   EntityId,
+  FileSummary,
   PublicToolCall,
   TurnStatus,
   TurnStepMessageResponse,
@@ -18,6 +19,7 @@ export type MessageListUserEntry = Readonly<{
   key: string;
   messageId: string;
   content: string | null;
+  attachments: readonly FileSummary[];
 }>;
 
 export type MessageListAssistantItem = Readonly<{
@@ -50,6 +52,7 @@ export type MessageListAgentLoopEntry = Readonly<{
   turnId: EntityId;
   requestMessageId: EntityId;
   items: readonly MessageListAgentLoopItem[];
+  artifacts: readonly FileSummary[];
   streaming: boolean;
   turnStatus: TurnStatus;
   error: ConversationError | null;
@@ -79,6 +82,7 @@ export function buildTurnListEntries(
       key: `message:${turn.user_message.id}`,
       messageId: turn.user_message.id,
       content: turn.user_message.content,
+      attachments: turn.user_message.attachments,
     });
 
     const isActiveTurn = activeTurnId !== null && turn.id === activeTurnId;
@@ -205,6 +209,7 @@ export function buildTurnListEntries(
       turnId: turn.id,
       requestMessageId: turn.request_message_id,
       items,
+      artifacts: turn.artifacts,
       streaming,
       turnStatus: turn.turn_status,
       error: turn.error,

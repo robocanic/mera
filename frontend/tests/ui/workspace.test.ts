@@ -45,7 +45,14 @@ describe("conversation workspace orchestration", () => {
       display_name: "Developer",
       role: "user",
     };
-    harness.session.config = { max_message_length: 16_000 };
+    harness.session.config = {
+      max_message_length: 16_000,
+      storage_enabled: false,
+      max_upload_bytes: 536_870_912,
+      max_attachments_per_message: 10,
+      multipart_threshold_bytes: 16_777_216,
+      multipart_part_size_bytes: 8_388_608,
+    };
     harness.session.csrfToken = "A".repeat(43);
     harness.session.status = "authenticated";
 
@@ -106,7 +113,14 @@ describe("conversation workspace orchestration", () => {
       display_name: "Developer",
       role: "user" as const,
     };
-    const config = { max_message_length: 16_000 };
+    const config = {
+      max_message_length: 16_000,
+      storage_enabled: false,
+      max_upload_bytes: 536_870_912,
+      max_attachments_per_message: 10,
+      multipart_threshold_bytes: 16_777_216,
+      multipart_part_size_bytes: 8_388_608,
+    };
     vi.spyOn(harness.session, "bootstrap").mockImplementation(async () => {
       const result = { user: currentUser, csrf_token: "A".repeat(43), config };
       harness.session.acceptAuthenticated(result);
@@ -204,7 +218,14 @@ describe("conversation workspace orchestration", () => {
       display_name: "Developer",
       role: "user",
     };
-    harness.session.config = { max_message_length: 16_000 };
+    harness.session.config = {
+      max_message_length: 16_000,
+      storage_enabled: false,
+      max_upload_bytes: 536_870_912,
+      max_attachments_per_message: 10,
+      multipart_threshold_bytes: 16_777_216,
+      multipart_part_size_bytes: 8_388_608,
+    };
     harness.session.csrfToken = "A".repeat(43);
     harness.session.status = "authenticated";
     harness.conversations.current = {
@@ -410,7 +431,14 @@ describe("conversation workspace orchestration", () => {
       display_name: "Developer",
       role: "user",
     };
-    harness.session.config = { max_message_length: 16_000 };
+    harness.session.config = {
+      max_message_length: 16_000,
+      storage_enabled: false,
+      max_upload_bytes: 536_870_912,
+      max_attachments_per_message: 10,
+      multipart_threshold_bytes: 16_777_216,
+      multipart_part_size_bytes: 8_388_608,
+    };
     harness.session.csrfToken = "A".repeat(43);
     harness.session.status = "authenticated";
     await router.push("/c/999");

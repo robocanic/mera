@@ -1,10 +1,33 @@
 <script setup lang="ts">
+import { computed } from "vue";
+
+import type { FileSummary } from "@/types";
+
+import AppFileCard from "./AppFileCard.vue";
 import AppMarkdown from "./AppMarkdown.vue";
 
-const props = defineProps<{
-  messageId: string;
-  content: string | null;
+const props = withDefaults(
+  defineProps<{
+    messageId: string;
+    content: string | null;
+    attachments?: readonly FileSummary[];
+  }>(),
+  {
+    attachments: () => [],
+  },
+);
+
+const emit = defineEmits<{
+  previewFile: [file: FileSummary];
 }>();
+
+const hasText = computed(
+  () => props.content !== null && props.content.trim().length > 0,
+);
+const hasAttachments = computed(() => props.attachments.length > 0);
+const isDeletedAttachmentsOnly = computed(
+  () => !hasText.value && !hasAttachments.value,
+);
 </script>
 
 <template>
@@ -22,7 +45,24 @@ const props = defineProps<{
     >
       <template #content>
         <div class="message-bubble__surface">
-          <AppMarkdown v-if="props.content" :content="props.content" />
+          <div v-if="hasAttachments" class="message-bubble__attachments">
+            <AppFileCard
+              v-for="file in props.attachments"
+              :key="file.id"
+              :file="file"
+              state="ready"
+              compact
+              @preview="emit('previewFile', $event)"
+            />
+          </div>
+          <AppMarkdown v-if="hasText && props.content" :content="props.content" />
+          <p
+            v-else-if="isDeletedAttachmentsOnly"
+            class="message-bubble__deleted-attachments"
+            data-testid="deleted-attachments-notice"
+          >
+            附件已删除
+          </p>
         </div>
       </template>
     </Bubble>

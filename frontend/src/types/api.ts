@@ -22,6 +22,7 @@ export type RecordStatus = "normal" | "deleted";
 export type UserRole = "user" | "admin";
 export type MessageRole = "user" | "assistant" | "tool";
 export type StepMessageRole = "assistant" | "tool";
+export type FileKind = "upload" | "artifact";
 
 export type PublicError = Readonly<{
   code: string;
@@ -42,6 +43,11 @@ export type CurrentUser = Readonly<{
 
 export type FrontendConfig = Readonly<{
   max_message_length: number;
+  storage_enabled: boolean;
+  max_upload_bytes: number;
+  max_attachments_per_message: number;
+  multipart_threshold_bytes: number;
+  multipart_part_size_bytes: number;
 }>;
 
 export type BootstrapResponse = Readonly<{
@@ -96,11 +102,88 @@ export type TurnUsage = Readonly<{
   total_tokens: number;
 }>;
 
+export type FileSummary = Readonly<{
+  id: EntityId;
+  conversation_id: EntityId | null;
+  turn_id: EntityId | null;
+  message_id: EntityId | null;
+  tool_call_id: string | null;
+  kind: FileKind;
+  filename: string;
+  source_path: string | null;
+  mime_type: string;
+  size_bytes: number;
+  etag: string;
+  sha256: string | null;
+  url: string;
+  content_url: string;
+  created_at: string;
+}>;
+
+export type FileListResponse = CursorPageResponse<FileSummary>;
+
+export type FileListQuery = CursorPageQuery &
+  Readonly<{
+    kind?: "all" | FileKind;
+  }>;
+
+export type FileUploadInitRequest = Readonly<{
+  filename: string;
+  size_bytes: number;
+  content_type?: string | null;
+}>;
+
+export type FileUploadPartTarget = Readonly<{
+  part_number: number;
+  upload_url: string;
+}>;
+
+export type FileUploadInitSingleResponse = Readonly<{
+  file_id: EntityId;
+  mode: "single";
+  upload_url: string;
+  headers: Readonly<Record<string, string>>;
+  expires_at: string;
+}>;
+
+export type FileUploadInitMultipartResponse = Readonly<{
+  file_id: EntityId;
+  mode: "multipart";
+  part_size: number;
+  part_count: number;
+  parts: readonly FileUploadPartTarget[];
+  expires_at: string;
+}>;
+
+export type FileUploadInitResponse =
+  | FileUploadInitSingleResponse
+  | FileUploadInitMultipartResponse;
+
+export type FileUploadPartsRequest = Readonly<{
+  part_numbers: readonly number[];
+}>;
+
+export type FileUploadPartsResponse = Readonly<{
+  file_id: EntityId;
+  parts: readonly FileUploadPartTarget[];
+  expires_at: string;
+}>;
+
+export type FileUploadCompletePart = Readonly<{
+  part_number: number;
+  etag: string;
+}>;
+
+export type FileUploadCompleteRequest = Readonly<{
+  parts?: readonly FileUploadCompletePart[] | null;
+}>;
+
 export type TurnUserMessageResponse = Readonly<{
   id: EntityId;
   sequence_no: string;
   role: "user";
   content: string;
+  attachments: readonly FileSummary[];
   created_at: string;
 }>;
 
@@ -137,6 +220,7 @@ export type TurnResponse = Readonly<{
   finished_at: string | null;
   user_message: TurnUserMessageResponse;
   final_message: TurnStepMessageResponse | null;
+  artifacts: readonly FileSummary[];
 }>;
 
 export type CursorPageQuery = Readonly<{
@@ -165,6 +249,7 @@ export type ConversationSubmitRequest = Readonly<{
   content: string;
   client_message_id: string;
   title?: string | null;
+  file_ids?: readonly EntityId[];
 }>;
 
 export type ConversationUpdate = Readonly<{
@@ -316,17 +401,155 @@ export function readNullableDateTime(value: unknown, path: string): string | nul
   return value === null ? null : readDateTime(value, path);
 }
 
+export function parseFileSummary(
+  value: unknown,
+  path = "file",
+): FileSummary {
+  const record = readRecord(value, path);
+  assertOnlyKeys(
+    record,
+    [
+      "id",
+      "conversation_id",
+      "turn_id",
+      "message_id",
+      "tool_call_id",
+      "kind",
+      "filename",
+      "source_path",
+      "mime_type",
+      "size_bytes",
+      "etag",
+      "sha256",
+      "url",
+      "content_url",
+      "created_at",
+    ],
+    path,
+  );
+  const contentUrl = readNonEmptyString(record.content_url, `${path}.content_url`);
+  if (!contentUrl.startsWith("/api/v1/files/")) {
+    throw new ValidationError(`${path}.content_url must stay under /api/v1/files/`);
+  }
+  const sha256 = readNullableString(record.sha256, `${path}.sha256`);
+  if (sha256 !== null && !/^[0-9a-f]{64}$/u.test(sha256)) {
+    throw new ValidationError(`${path}.sha256 must be a 64-char lowercase hex digest`);
+  }
+  return {
+    id: parseEntityId(record.id, `${path}.id`),
+    conversation_id:
+      record.conversation_id === null
+        ? null
+        : parseEntityId(record.conversation_id, `${path}.conversation_id`),
+    turn_id:
+      record.turn_id === null ? null : parseEntityId(record.turn_id, `${path}.turn_id`),
+    message_id:
+      record.message_id === null
+        ? null
+        : parseEntityId(record.message_id, `${path}.message_id`),
+    tool_call_id: readNullableString(record.tool_call_id, `${path}.tool_call_id`),
+    kind: readLiteral(record.kind, ["upload", "artifact"], `${path}.kind`),
+    filename: readNonEmptyString(record.filename, `${path}.filename`),
+    source_path: readNullableString(record.source_path, `${path}.source_path`),
+    mime_type: readNonEmptyString(record.mime_type, `${path}.mime_type`),
+    size_bytes: readNonNegativeInteger(record.size_bytes, `${path}.size_bytes`),
+    etag: readNonEmptyString(record.etag, `${path}.etag`),
+    sha256,
+    url: readNonEmptyString(record.url, `${path}.url`),
+    content_url: contentUrl,
+    created_at: readDateTime(record.created_at, `${path}.created_at`),
+  };
+}
+
+function parseFileUploadPartTarget(
+  value: unknown,
+  path: string,
+): FileUploadPartTarget {
+  const record = readRecord(value, path);
+  assertOnlyKeys(record, ["part_number", "upload_url"], path);
+  return {
+    part_number: readPositiveInteger(record.part_number, `${path}.part_number`),
+    upload_url: readNonEmptyString(record.upload_url, `${path}.upload_url`),
+  };
+}
+
+export function parseFileUploadInitResponse(
+  value: unknown,
+  path = "file upload init",
+): FileUploadInitResponse {
+  const record = readRecord(value, path);
+  const mode = readLiteral(record.mode, ["single", "multipart"], `${path}.mode`);
+  if (mode === "single") {
+    assertOnlyKeys(record, ["file_id", "mode", "upload_url", "headers", "expires_at"], path);
+    const rawHeaders = readRecord(record.headers, `${path}.headers`);
+    const headers: Record<string, string> = {};
+    for (const [key, headerValue] of Object.entries(rawHeaders)) {
+      headers[key] = readString(headerValue, `${path}.headers.${key}`);
+    }
+    return {
+      file_id: parseEntityId(record.file_id, `${path}.file_id`),
+      mode: "single",
+      upload_url: readNonEmptyString(record.upload_url, `${path}.upload_url`),
+      headers,
+      expires_at: readDateTime(record.expires_at, `${path}.expires_at`),
+    };
+  }
+  assertOnlyKeys(
+    record,
+    ["file_id", "mode", "part_size", "part_count", "parts", "expires_at"],
+    path,
+  );
+  return {
+    file_id: parseEntityId(record.file_id, `${path}.file_id`),
+    mode: "multipart",
+    part_size: readPositiveInteger(record.part_size, `${path}.part_size`),
+    part_count: readPositiveInteger(record.part_count, `${path}.part_count`),
+    parts: readArray(record.parts, `${path}.parts`).map((item, index) =>
+      parseFileUploadPartTarget(item, `${path}.parts[${index}]`),
+    ),
+    expires_at: readDateTime(record.expires_at, `${path}.expires_at`),
+  };
+}
+
+export function parseFileUploadPartsResponse(
+  value: unknown,
+  path = "file upload parts",
+): FileUploadPartsResponse {
+  const record = readRecord(value, path);
+  assertOnlyKeys(record, ["file_id", "parts", "expires_at"], path);
+  return {
+    file_id: parseEntityId(record.file_id, `${path}.file_id`),
+    parts: readArray(record.parts, `${path}.parts`).map((item, index) =>
+      parseFileUploadPartTarget(item, `${path}.parts[${index}]`),
+    ),
+    expires_at: readDateTime(record.expires_at, `${path}.expires_at`),
+  };
+}
+
+export function parseFileListResponse(value: unknown): FileListResponse {
+  const record = readRecord(value, "file list");
+  assertOnlyKeys(record, ["items", "next_cursor"], "file list");
+  return parseCursorPageFields(record, parseFileSummary, "file list");
+}
+
 export function parseTurnUserMessageResponse(
   value: unknown,
   path = "user_message",
 ): TurnUserMessageResponse {
   const record = readRecord(value, path);
-  assertOnlyKeys(record, ["id", "sequence_no", "role", "content", "created_at"], path);
+  assertOnlyKeys(
+    record,
+    ["id", "sequence_no", "role", "content", "attachments", "created_at"],
+    path,
+  );
   return {
     id: parseEntityId(record.id, `${path}.id`),
     sequence_no: parseSequenceNumber(record.sequence_no, `${path}.sequence_no`),
     role: readLiteral(record.role, ["user"], `${path}.role`),
     content: readString(record.content, `${path}.content`),
+    attachments: readArray(record.attachments, `${path}.attachments`).map(
+      (item, index) => parseFileSummary(item, `${path}.attachments[${index}]`),
+    ),
     created_at: readDateTime(record.created_at, `${path}.created_at`),
   };
 }
@@ -408,6 +631,7 @@ export function parseTurnResponse(value: unknown, path = "turn"): TurnResponse {
       "finished_at",
       "user_message",
       "final_message",
+      "artifacts",
     ],
     path,
   );
@@ -474,6 +698,9 @@ export function parseTurnResponse(value: unknown, path = "turn"): TurnResponse {
     finished_at: readNullableDateTime(record.finished_at, `${path}.finished_at`),
     user_message: userMessage,
     final_message: finalMessage,
+    artifacts: readArray(record.artifacts, `${path}.artifacts`).map(
+      (item, index) => parseFileSummary(item, `${path}.artifacts[${index}]`),
+    ),
   };
 }
 
@@ -542,7 +769,18 @@ export function parseBootstrapResponse(value: unknown): BootstrapResponse {
   const user = readRecord(record.user, "bootstrap.user");
   assertOnlyKeys(user, ["id", "email", "display_name", "role"], "bootstrap.user");
   const config = readRecord(record.config, "bootstrap.config");
-  assertOnlyKeys(config, ["max_message_length"], "bootstrap.config");
+  assertOnlyKeys(
+    config,
+    [
+      "max_message_length",
+      "storage_enabled",
+      "max_upload_bytes",
+      "max_attachments_per_message",
+      "multipart_threshold_bytes",
+      "multipart_part_size_bytes",
+    ],
+    "bootstrap.config",
+  );
   const csrfToken = readString(record.csrf_token, "bootstrap.csrf_token");
   if (!/^[A-Za-z0-9_-]{43}$/u.test(csrfToken)) {
     throw new ValidationError("bootstrap.csrf_token must be canonical base64url");
@@ -559,6 +797,26 @@ export function parseBootstrapResponse(value: unknown): BootstrapResponse {
       max_message_length: readPositiveInteger(
         config.max_message_length,
         "bootstrap.config.max_message_length",
+      ),
+      storage_enabled: readBoolean(
+        config.storage_enabled,
+        "bootstrap.config.storage_enabled",
+      ),
+      max_upload_bytes: readPositiveInteger(
+        config.max_upload_bytes,
+        "bootstrap.config.max_upload_bytes",
+      ),
+      max_attachments_per_message: readPositiveInteger(
+        config.max_attachments_per_message,
+        "bootstrap.config.max_attachments_per_message",
+      ),
+      multipart_threshold_bytes: readPositiveInteger(
+        config.multipart_threshold_bytes,
+        "bootstrap.config.multipart_threshold_bytes",
+      ),
+      multipart_part_size_bytes: readPositiveInteger(
+        config.multipart_part_size_bytes,
+        "bootstrap.config.multipart_part_size_bytes",
       ),
     },
   };

@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
+import { FolderOpen, X } from "@lucide/vue";
 
 import {
   AppBrandMark,
   AppChatComposer,
   AppConfirmDialog,
   AppConversationSidebar,
+  AppFileCard,
   AppMessageList,
   AppShell,
   AppShortcutsDialog,
@@ -27,6 +29,10 @@ const shortcutsOpen = ref(false);
 const pendingDeleteId = ref<string | null>(null);
 const deletingConversation = ref(false);
 const composerRef = ref<InstanceType<typeof AppChatComposer> | null>(null);
+const inspectorOpenModel = computed({
+  get: () => workspace.inspectorOpen.value,
+  set: (next: boolean) => workspace.toggleFileInspector(next),
+});
 
 const title = computed(() => {
   if (workspace.conversationNotFound.value) {
@@ -73,11 +79,13 @@ async function initialize(): Promise<void> {
 
 async function selectConversation(conversationId: string): Promise<void> {
   mobileOpen.value = false;
+  composerRef.value?.cancelPendingUploads();
   await workspace.navigateToConversation(conversationId);
 }
 
 async function handleCreateConversation(): Promise<void> {
   mobileOpen.value = false;
+  composerRef.value?.cancelPendingUploads();
   await workspace.createConversation();
   await nextTick();
   composerRef.value?.focus();
@@ -147,6 +155,10 @@ useWorkspaceShortcuts({
     }
     if (pendingDeleteId.value !== null) {
       cancelRemoveConversation();
+      return;
+    }
+    if (workspace.inspectorOpen.value) {
+      workspace.closeFileInspector();
     }
   },
 });
@@ -157,8 +169,10 @@ watch(
     const nextId = typeof next === "string" ? next : null;
     const previousId = typeof previous === "string" ? previous : null;
     if (nextId !== null && nextId !== previousId) {
+      composerRef.value?.cancelPendingUploads();
       void workspace.openConversation(nextId);
     } else if (nextId === null && previousId !== null) {
+      composerRef.value?.cancelPendingUploads();
       workspace.enterDraft();
     }
   },
@@ -177,6 +191,7 @@ onBeforeUnmount(() => {
   <AppShell
     v-model:mobile-open="mobileOpen"
     v-model:sidebar-collapsed="sidebarCollapsed"
+    v-model:inspector-open="inspectorOpenModel"
     :display-name="session.user?.display_name ?? null"
     :logout-loading="session.loading"
     :empty-stage="isEmptyStage"
@@ -199,15 +214,36 @@ onBeforeUnmount(() => {
     </template>
     <template #header>
       <div class="workspace-header">
-        <h2>{{ title }}</h2>
-        <span
-          v-if="showHeaderStatus && workspace.current.value"
-          class="workspace-header__status"
-          :class="`workspace-header__status--${workspace.current.value.agent_status}`"
+        <div class="workspace-header__title-group">
+          <h2>{{ title }}</h2>
+          <span
+            v-if="showHeaderStatus && workspace.current.value"
+            class="workspace-header__status"
+            :class="`workspace-header__status--${workspace.current.value.agent_status}`"
+          >
+            <span class="workspace-header__status-dot" aria-hidden="true"></span>
+            <span>{{ agentStatusLabels[workspace.current.value.agent_status] }}</span>
+          </span>
+        </div>
+        <button
+          v-if="workspace.storageEnabled.value"
+          type="button"
+          class="icon-button workspace-header__files-toggle"
+          :class="{ 'workspace-header__files-toggle--active': workspace.inspectorOpen.value }"
+          :aria-expanded="workspace.inspectorOpen.value"
+          aria-label="打开文件与预览侧栏"
+          title="文件与预览"
+          data-testid="files-inspector-toggle"
+          @click="workspace.toggleFileInspector()"
         >
-          <span class="workspace-header__status-dot" aria-hidden="true"></span>
-          <span>{{ agentStatusLabels[workspace.current.value.agent_status] }}</span>
-        </span>
+          <FolderOpen :size="16" :stroke-width="1.8" aria-hidden="true" />
+          <span
+            v-if="workspace.files.value.length > 0"
+            class="workspace-header__files-badge"
+          >
+            {{ workspace.files.value.length }}
+          </span>
+        </button>
       </div>
     </template>
     <template #banner>
@@ -258,6 +294,7 @@ onBeforeUnmount(() => {
       @load-older="workspace.loadOlderTurns"
       @quick-prompt="handleQuickPrompt"
       @retry-messages="workspace.retryTurnMessages"
+      @preview-file="workspace.openFilePreview"
     />
 
     <template v-if="!workspace.conversationNotFound.value" #composer>
@@ -266,6 +303,9 @@ onBeforeUnmount(() => {
         :disabled="!workspace.inputEnabled.value"
         :loading="workspace.submitting.value"
         :max-length="workspace.maxMessageLength.value"
+        :storage-enabled="workspace.storageEnabled.value"
+        :max-upload-bytes="workspace.maxUploadBytes.value"
+        :max-attachments="workspace.maxAttachmentsPerMessage.value"
         :placeholder="
           workspace.current.value === null
             ? '输入经营问题，开始新对话'
@@ -274,7 +314,50 @@ onBeforeUnmount(() => {
               : '正在等待当前回复完成'
         "
         :on-send="workspace.sendMessage"
+        @preview-file="workspace.openFilePreview"
       />
+    </template>
+
+    <template v-if="workspace.storageEnabled.value" #inspector>
+      <section class="file-inspector-shell">
+        <header class="file-inspector-shell__header">
+          <h3>文件与预览</h3>
+          <button
+            type="button"
+            class="icon-button"
+            aria-label="关闭文件侧栏"
+            data-testid="files-inspector-close"
+            @click="workspace.closeFileInspector()"
+          >
+            <X :size="16" :stroke-width="1.8" aria-hidden="true" />
+          </button>
+        </header>
+        <div class="file-inspector-shell__body">
+          <div v-if="workspace.selectedFile.value" class="file-inspector-shell__selected">
+            <AppFileCard
+              :file="workspace.selectedFile.value"
+              state="ready"
+              active
+            />
+          </div>
+          <div v-if="workspace.files.value.length > 0" class="file-inspector-shell__list">
+            <AppFileCard
+              v-for="item in workspace.filteredFiles.value"
+              :key="item.id"
+              :file="item"
+              state="ready"
+              compact
+              show-delete
+              :active="workspace.selectedFile.value?.id === item.id"
+              @preview="workspace.openFilePreview"
+              @delete="workspace.deleteFile"
+            />
+          </div>
+          <p v-else class="file-inspector-shell__empty">
+            当前对话还没有文件。上传附件或让麦芽生成文档后，将在此处展示。
+          </p>
+        </div>
+      </section>
     </template>
   </AppShell>
 
