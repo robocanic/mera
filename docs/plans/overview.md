@@ -140,16 +140,22 @@ Phase 1.2 不提供通用浏览器、JavaScript 执行、认证请求、任意�
 - 明确 Sandbox 与 Conversation 的绑定关系、TTL、资源配额、出网策略、密钥注入和生命周期回收策略。
 - 本地与生产 runtime 边界及安全隔离约束在 `docs/specs/phase2.0/SPEC.md` 与 ADR 中明确；Phase 2.0 不交付永久对象存储与右侧持久化产物面板（留待 Phase 2.1）。
 
-#### Phase 2.1：OSS 对象存储与产物持久化
+#### Phase 2.1：OSS 对象存储、浏览器直传文件与产物持久化
 
-> 状态：规划中；依赖 Phase 2.0，启动前必须创建 `docs/specs/phase2.1/SPEC.md`
+> 状态：已规划（2026-12-07，v1.3 支持浏览器直传 S3/OSS 与大视频分片上传；SPEC、Spike、contracts 与 P01–P07 已冻结，待进入实现）
+>
+> SPEC：[Phase 2.1 SPEC](../specs/phase2.1/SPEC.md)
+>
+> contracts：[Phase 2.1 contracts](../contracts/phase2.1/)
+>
+> plans：[Phase 2.1 计划总览](phase2.1/00-overview.md)
 
-解决沙箱环境非持久的问题，实现产物文件的永久存储与安全访问：
+解决沙箱环境非持久的问题，并打通「浏览器零后端中转直传文件/大视频 ↔ 沙箱消费加工 ↔ 永久产物交付」闭环：
 
-- 接入 S3 兼容对象存储 / OSS（本地开发默认支持 MinIO 或等价本地对象存储；生产通过配置切换）。
-- 沙箱中的临时文件只有经过显式持久化流程（例如 `persist_artifact` Tool）才会成为永久产物；未显式持久化的临时文件不进入产物列表。
-- 文件正文存入对象存储，PostgreSQL 仅保存元数据（归属、文件名、MIME、大小、哈希、对象 Key 和来源 Message/Turn 等，遵循无物理外键规范）。
-- 前端提供产物列表、下载及按 MIME 类型提供的安全预览。
+- 接入 S3 兼容对象存储 / OSS（`ObjectStorageProvider` Port + `aioboto3` Adapter；面向公网可达 OSS URL，同时在 `compose.yaml` 提供本地 MinIO）。
+- 统一采用 `File` 领域模型（`files` 表，无物理外键，`kind=upload|artifact`、`binding_status=uploading|staging|bound`），文件正文存入对象存储（高熵不可枚举 Key + 完整公网短 URL），PostgreSQL 仅保存元数据、分片会话与对象回收追踪。
+- 对话输入框采用浏览器直传混合方案（小文件 ≤16 MiB 单 Presigned PUT，大视频 >16 MiB 自动切 S3 Multipart 并发分片直传，默认上限 512 MiB），后端 `complete` 仅做 `HeadObject` 核验真实大小 + 读前 8 KiB 魔数 MIME 嗅探（FastAPI 零大文件内存占用）；上下文向模型注入文件元信息与完整公网短 URL；放开生产/预发环境沙箱 `allow_public` 出网配置；Agent 仅新增单个 `persist_and_show_file` 工具经 SSE `agent.file.created` 实时展示。
+- 前端升级三栏可折叠布局：依托 `persist_and_show_file` 渲染「占位卡片 → 原地就绪卡片」，点击卡片在右侧边栏展开通用安全预览（图片、大视频 HTTP `Range` 播放、Markdown、代码/JSON、CSV/TSV、懒加载 `.xlsx` 多 Sheet 表格、无 `allow-same-origin` 沙箱 `.html`、PDF 与通用下载兜底）。
 
 ### Phase 3：多模态理解与生成模型接入
 

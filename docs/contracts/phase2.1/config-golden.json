@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "storage_defaults": {
+    "enabled": false,
+    "provider": "s3",
+    "endpoint_url": "http://127.0.0.1:9000",
+    "presign_endpoint_url": null,
+    "public_base_url": "http://localhost:9000/mera-files",
+    "bucket": "mera-files",
+    "region": "us-east-1",
+    "force_path_style": true,
+    "key_prefix": "files",
+    "auto_create_bucket": true,
+    "auto_public_read_policy": true,
+    "cors_allowed_origins": [
+      "http://localhost:5173",
+      "http://127.0.0.1:8000"
+    ],
+    "max_upload_bytes": 536870912,
+    "multipart_threshold_bytes": 16777216,
+    "multipart_part_size_bytes": 8388608,
+    "max_persist_bytes": 52428800,
+    "max_attachments_per_message": 10,
+    "max_files_per_conversation": 200,
+    "max_staging_per_user": 50,
+    "presign_ttl_seconds": 900,
+    "upload_ttl_seconds": 3600,
+    "staging_ttl_seconds": 86400,
+    "reaper_interval_seconds": 60,
+    "request_timeout_seconds": 30
+  },
+  "production_rules": {
+    "storage_enabled_requires_https_urls": true,
+    "storage_enabled_forbids_placeholder_credentials": true,
+    "storage_enabled_forbids_auto_create_bucket": true,
+    "storage_enabled_forbids_auto_public_read_policy": true,
+    "sandbox_allow_public_permitted": true,
+    "sandbox_allowlist_requires_non_empty_domains": true,
+    "sandbox_enabled_requires_non_placeholder_api_key": true
+  }
+}

@@ -1,0 +1,153 @@
+{
+  "schema_version": 2,
+  "bootstrap_config": {
+    "max_message_length": 32768,
+    "storage_enabled": true,
+    "max_upload_bytes": 536870912,
+    "max_attachments_per_message": 10,
+    "multipart_threshold_bytes": 16777216,
+    "multipart_part_size_bytes": 8388608
+  },
+  "upload_init_request": {
+    "filename": "product-demo.mp4",
+    "size_bytes": 25165824,
+    "content_type": "video/mp4"
+  },
+  "upload_init_single_response": {
+    "file_id": "501",
+    "mode": "single",
+    "upload_url": "https://oss.example.com/mera-files/files/2026/12/0123456789abcdef0123456789abcdef/sales.csv?X-Amz-Signature=example",
+    "headers": {
+      "Content-Type": "text/csv"
+    },
+    "expires_at": "2026-12-07T09:15:00Z"
+  },
+  "upload_init_multipart_response": {
+    "file_id": "503",
+    "mode": "multipart",
+    "part_size": 8388608,
+    "part_count": 3,
+    "parts": [
+      {
+        "part_number": 1,
+        "upload_url": "https://oss.example.com/mera-files/files/2026/12/0123456789abcdef0123456789abcdef/product-demo.mp4?partNumber=1&uploadId=u1&X-Amz-Signature=example"
+      },
+      {
+        "part_number": 2,
+        "upload_url": "https://oss.example.com/mera-files/files/2026/12/0123456789abcdef0123456789abcdef/product-demo.mp4?partNumber=2&uploadId=u1&X-Amz-Signature=example"
+      },
+      {
+        "part_number": 3,
+        "upload_url": "https://oss.example.com/mera-files/files/2026/12/0123456789abcdef0123456789abcdef/product-demo.mp4?partNumber=3&uploadId=u1&X-Amz-Signature=example"
+      }
+    ],
+    "expires_at": "2026-12-07T09:15:00Z"
+  },
+  "upload_parts_request": {
+    "part_numbers": [1, 2]
+  },
+  "upload_parts_response": {
+    "file_id": "503",
+    "parts": [
+      {
+        "part_number": 1,
+        "upload_url": "https://oss.example.com/mera-files/files/2026/12/0123456789abcdef0123456789abcdef/product-demo.mp4?partNumber=1&uploadId=u1&X-Amz-Signature=example"
+      },
+      {
+        "part_number": 2,
+        "upload_url": "https://oss.example.com/mera-files/files/2026/12/0123456789abcdef0123456789abcdef/product-demo.mp4?partNumber=2&uploadId=u1&X-Amz-Signature=example"
+      }
+    ],
+    "expires_at": "2026-12-07T09:30:00Z"
+  },
+  "upload_complete_request_multipart": {
+    "parts": [
+      { "part_number": 1, "etag": "\"etag-part-1\"" },
+      { "part_number": 2, "etag": "\"etag-part-2\"" },
+      { "part_number": 3, "etag": "\"etag-part-3\"" }
+    ]
+  },
+  "file_upload_response": {
+    "id": "501",
+    "conversation_id": null,
+    "turn_id": null,
+    "message_id": null,
+    "tool_call_id": null,
+    "kind": "upload",
+    "filename": "sales.csv",
+    "source_path": null,
+    "mime_type": "text/csv",
+    "size_bytes": 43210,
+    "etag": "\"d41d8cd98f00b204e9800998ecf8427e\"",
+    "sha256": null,
+    "url": "https://cdn.example.com/files/2026/12/0123456789abcdef0123456789abcdef/sales.csv",
+    "content_url": "/api/v1/files/501/content",
+    "created_at": "2026-12-07T09:00:00Z"
+  },
+  "file_artifact_summary": {
+    "id": "502",
+    "conversation_id": "123",
+    "turn_id": "789",
+    "message_id": "458",
+    "tool_call_id": "call_persist_1",
+    "kind": "artifact",
+    "filename": "report.html",
+    "source_path": "outputs/report.html",
+    "mime_type": "text/html",
+    "size_bytes": 12480,
+    "etag": "\"9e107d9d372bb6826bd81d3542a419d6\"",
+    "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    "url": "https://cdn.example.com/files/2026/12/fedcba9876543210fedcba9876543210/report.html",
+    "content_url": "/api/v1/files/502/content",
+    "created_at": "2026-12-07T09:01:00Z"
+  },
+  "file_list_response": {
+    "items": [
+      {
+        "id": "502",
+        "conversation_id": "123",
+        "turn_id": "789",
+        "message_id": "458",
+        "tool_call_id": "call_persist_1",
+        "kind": "artifact",
+        "filename": "report.html",
+        "source_path": "outputs/report.html",
+        "mime_type": "text/html",
+        "size_bytes": 12480,
+        "etag": "\"9e107d9d372bb6826bd81d3542a419d6\"",
+        "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+        "url": "https://cdn.example.com/files/2026/12/fedcba9876543210fedcba9876543210/report.html",
+        "content_url": "/api/v1/files/502/content",
+        "created_at": "2026-12-07T09:01:00Z"
+      }
+    ],
+    "next_cursor": null
+  },
+  "submit_request_with_files": {
+    "conversation_id": null,
+    "content": "",
+    "client_message_id": "00000000-0000-4000-8000-000000000001",
+    "title": null,
+    "file_ids": ["501"]
+  },
+  "content_security_headers": {
+    "always": {
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+      "Accept-Ranges": "bytes"
+    },
+    "untrusted_csp": "default-src 'none'; sandbox",
+    "safe_media_and_pdf_csp": "default-src 'none'; object-src 'self'; media-src 'self'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"
+  },
+  "http_error_codes": {
+    "storage_disabled": 503,
+    "storage_unavailable": 503,
+    "file_not_found": 404,
+    "file_too_large": 413,
+    "file_quota_exceeded": 429,
+    "file_upload_incomplete": 400,
+    "file_upload_expired": 410,
+    "invalid_file_range": 416,
+    "conversation_busy": 409
+  }
+}

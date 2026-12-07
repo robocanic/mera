@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "output_redaction_mode": "secrets_only",
+  "reserved_context_fields_added": ["tool_call_id"],
+  "tools": [
+    {
+      "name": "persist_and_show_file",
+      "has_side_effects": true,
+      "arguments": {
+        "required": ["path"],
+        "optional": ["filename"],
+        "extra": "forbid"
+      },
+      "success_fields": [
+        "ok",
+        "file_id",
+        "kind",
+        "filename",
+        "mime_type",
+        "size_bytes",
+        "sha256",
+        "url",
+        "source_path",
+        "sandbox_reset"
+      ]
+    }
+  ],
+  "recoverable_error_codes": [
+    "storage_unavailable",
+    "file_not_found",
+    "file_too_large",
+    "file_quota_exceeded",
+    "sandbox_unavailable",
+    "sandbox_quota_exceeded",
+    "path_outside_workspace",
+    "not_a_file"
+  ]
+}
