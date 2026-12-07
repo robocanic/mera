@@ -60,6 +60,12 @@ class ReadFileOutcome(SandboxModel):
     sandbox_reset: bool
 
 
+class ReadBytesOutcome(SandboxModel):
+    path: str
+    data: bytes
+    sandbox_reset: bool
+
+
 class WriteFileOutcome(SandboxModel):
     path: str
     bytes_written: int
@@ -187,6 +193,32 @@ class SandboxService:
                 resolved_path, workspace_root=self._settings.workspace_root
             ),
             bytes_written=len(encoded),
+            sandbox_reset=sandbox_reset,
+        )
+
+    async def read_file_bytes(
+        self,
+        *,
+        user_id: int,
+        conversation_id: int,
+        path: str,
+        max_bytes: int,
+    ) -> ReadBytesOutcome:
+        resolved_path = resolve_workspace_path(path, workspace_root=self._settings.workspace_root)
+        raw, sandbox_reset = await self._execute_in_sandbox(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            operation=lambda handle: self._provider.read_file_bytes(
+                handle,
+                resolved_path,
+                max_bytes=max_bytes,
+            ),
+        )
+        return ReadBytesOutcome(
+            path=to_workspace_relative(
+                resolved_path, workspace_root=self._settings.workspace_root
+            ),
+            data=raw,
             sandbox_reset=sandbox_reset,
         )
 

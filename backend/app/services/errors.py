@@ -45,3 +45,67 @@ def conversation_busy() -> AppError:
         message="This conversation already has a running agent loop.",
         http_status=HTTPStatus.CONFLICT,
     )
+
+
+def storage_disabled() -> AppError:
+    return AppError(
+        code="storage_disabled",
+        message="File storage is currently disabled.",
+        http_status=HTTPStatus.SERVICE_UNAVAILABLE,
+    )
+
+
+def storage_unavailable() -> AppError:
+    return AppError(
+        code="storage_unavailable",
+        message="Object storage is temporarily unavailable. Please retry.",
+        http_status=HTTPStatus.SERVICE_UNAVAILABLE,
+    )
+
+
+def file_not_found() -> AppError:
+    return AppError(
+        code="file_not_found",
+        message="File not found.",
+        http_status=HTTPStatus.NOT_FOUND,
+    )
+
+
+def file_too_large(max_bytes: int) -> AppError:
+    return AppError(
+        code="file_too_large",
+        message=f"File exceeds the maximum allowed size of {max_bytes} bytes.",
+        http_status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+    )
+
+
+def file_quota_exceeded() -> AppError:
+    return AppError(
+        code="file_quota_exceeded",
+        message="File storage quota exceeded.",
+        http_status=HTTPStatus.TOO_MANY_REQUESTS,
+    )
+
+
+def file_upload_incomplete() -> AppError:
+    return AppError(
+        code="file_upload_incomplete",
+        message="The file upload has not finished in object storage.",
+        http_status=HTTPStatus.BAD_REQUEST,
+    )
+
+
+def file_upload_expired() -> AppError:
+    return AppError(
+        code="file_upload_expired",
+        message="The file upload session has expired. Please start a new upload.",
+        http_status=HTTPStatus.GONE,
+    )
+
+
+def invalid_file_range(total_size: int) -> AppError:
+    return AppError(
+        code="invalid_file_range",
+        message=f"Requested byte range cannot be satisfied (total size: {total_size}).",
+        http_status=HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
+    )

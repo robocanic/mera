@@ -153,6 +153,7 @@ def test_metadata_registers_only_expected_business_tables() -> None:
         "conversations",
         "messages",
         "turns",
+        "files",
         "sandboxes",
     }
 

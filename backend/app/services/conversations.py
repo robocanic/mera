@@ -15,6 +15,9 @@ from backend.app.db import (
     ConversationRecord,
     ConversationRepository,
     ConversationWithActiveTurn,
+    FileKind,
+    FileRecord,
+    FileRepository,
     MessageRecord,
     MessageRepository,
     SandboxRecord,
@@ -43,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
     from backend.app.sandbox.service import SandboxService
+    from backend.app.services.files import FileService
 
 
 class ConversationPage(BaseModel):
@@ -58,6 +62,8 @@ class TurnDetailRecord(BaseModel):
     turn: TurnRecord
     user_message: MessageRecord
     final_message: MessageRecord | None = None
+    attachments: tuple[FileRecord, ...] = ()
+    artifacts: tuple[FileRecord, ...] = ()
 
 
 class TurnDetailPage(BaseModel):
@@ -76,9 +82,11 @@ class ConversationService:
         session_factory: AsyncSessionFactory,
         *,
         sandbox_service: SandboxService | None = None,
+        file_service: FileService | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._sandbox_service = sandbox_service
+        self._file_service = file_service
 
     async def get_with_active_turn(
         self,
@@ -151,6 +159,7 @@ class ConversationService:
         conversation_id: int,
     ) -> None:
         doomed_sandboxes: tuple[SandboxRecord, ...] = ()
+        doomed_files: tuple[FileRecord, ...] = ()
         async with session_scope(self._session_factory) as session:
             users = UserRepository(session)
             conversations = ConversationRepository(session)
@@ -171,17 +180,26 @@ class ConversationService:
             )
             if deleted is None:
                 raise conversation_busy()
+            now = datetime.now(UTC)
             doomed_sandboxes = await SandboxRepository(session).mark_destroyed_for_conversation(
                 user_id=user_id,
                 conversation_id=conversation_id,
-                now=datetime.now(UTC),
+                now=now,
             )
+            if self._file_service is not None:
+                doomed_files = await FileRepository(session).soft_delete_for_conversation(
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    now=now,
+                )
         if self._sandbox_service is not None:
             for row in doomed_sandboxes:
                 if row.external_sandbox_id is not None:
                     self._sandbox_service.schedule_destroy(
                         external_sandbox_id=row.external_sandbox_id,
                     )
+        if self._file_service is not None and doomed_files:
+            self._file_service.schedule_object_deletions(doomed_files)
 
     async def list_active_turns_page(
         self,
@@ -224,6 +242,7 @@ class ConversationService:
                 user_id=user_id,
                 conversation_id=conversation_id,
                 turns=page_asc,
+                include_files=self._file_service is not None,
             )
             return TurnDetailPage(
                 items=items,
@@ -257,6 +276,7 @@ class ConversationService:
                 user_id=user_id,
                 conversation_id=conversation_id,
                 turns=(turn,),
+                include_files=self._file_service is not None,
             )
             return details[0]
 
@@ -294,6 +314,7 @@ async def _hydrate_turn_details(
     user_id: int,
     conversation_id: int,
     turns: Sequence[TurnRecord],
+    include_files: bool = False,
 ) -> tuple[TurnDetailRecord, ...]:
     message_ids: list[int] = [turn.request_message_id for turn in turns]
     for turn in turns:
@@ -305,6 +326,23 @@ async def _hydrate_turn_details(
         message_ids,
     )
     messages_by_id = {msg.id: msg for msg in loaded_messages}
+
+    attachments_by_turn: dict[int, list[FileRecord]] = {}
+    artifacts_by_turn: dict[int, list[FileRecord]] = {}
+    if include_files and turns:
+        loaded_files = await FileRepository(session).list_active_for_turns(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            turn_ids=[turn.id for turn in turns],
+        )
+        for file_row in loaded_files:
+            if file_row.turn_id is None:
+                continue
+            if file_row.kind is FileKind.UPLOAD:
+                attachments_by_turn.setdefault(file_row.turn_id, []).append(file_row)
+            else:
+                artifacts_by_turn.setdefault(file_row.turn_id, []).append(file_row)
+
     items: list[TurnDetailRecord] = []
     for turn in turns:
         user_message = messages_by_id.get(turn.request_message_id)
@@ -320,6 +358,8 @@ async def _hydrate_turn_details(
                 turn=turn,
                 user_message=user_message,
                 final_message=final_message,
+                attachments=tuple(attachments_by_turn.get(turn.id, ())),
+                artifacts=tuple(artifacts_by_turn.get(turn.id, ())),
             )
         )
     return tuple(items)

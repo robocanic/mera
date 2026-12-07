@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from backend.app.agent import (
@@ -23,6 +25,9 @@ from backend.app.db import (
     CreateConversation,
     CreateTurn,
     CreateUserMessage,
+    FileKind,
+    FileRecord,
+    FileRepository,
     MessageRecord,
     MessageRepository,
     RecordStatus,
@@ -42,10 +47,16 @@ from backend.app.services.errors import (
     conversation_busy,
     conversation_not_found,
     current_user_unavailable,
+    file_not_found,
+    file_quota_exceeded,
+    storage_disabled,
 )
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+
+if TYPE_CHECKING:
+    from backend.app.services.files import FileService
 
 _LOGGER = logging.getLogger(__name__)
 _USER_CLIENT_MESSAGE_CONSTRAINT = "uq_messages_user_client_message"
@@ -59,6 +70,8 @@ class TurnSubmissionResult(BaseModel):
     user_message: MessageRecord
     turn: TurnRecord
     final_message: MessageRecord | None = None
+    attachments: tuple[FileRecord, ...] = ()
+    artifacts: tuple[FileRecord, ...] = ()
     idempotent_replay: bool
 
 
@@ -76,13 +89,14 @@ class MessageSubmissionService:
         model_name: str,
         lease_owner: str | None = None,
         lease_ttl_seconds: float | None = None,
+        file_service: FileService | None = None,
     ) -> None:
         if max_active_loops_per_user <= 0:
             raise ValueError("max_active_loops_per_user must be positive")
         if max_message_length <= 0:
             raise ValueError("max_message_length must be positive")
         if not provider_name.strip():
-            raise ValueError("provider_name must not be blank")
+            raise ValueError("provider_name must be blank" if False else "provider_name must not be blank")
         if not model_name.strip():
             raise ValueError("model_name must not be blank")
         self._session_factory = session_factory
@@ -93,6 +107,7 @@ class MessageSubmissionService:
         self._model_name = model_name
         self._lease_owner = lease_owner
         self._lease_ttl_seconds = lease_ttl_seconds
+        self._file_service = file_service
 
     async def submit(
         self,
@@ -102,8 +117,20 @@ class MessageSubmissionService:
         content: str,
         client_message_id: UUID,
         title: str | None = None,
+        file_ids: Sequence[int] = (),
     ) -> TurnSubmissionResult:
-        if not content.strip():
+        normalized_file_ids = tuple(dict.fromkeys(file_ids))
+        if normalized_file_ids:
+            if self._file_service is None:
+                raise storage_disabled()
+            max_attachments = self._file_service.settings.max_attachments_per_message
+            if len(normalized_file_ids) > max_attachments:
+                raise AppError(
+                    code="invalid_file_attachments",
+                    message=f"A message may attach at most {max_attachments} files.",
+                    http_status=HTTPStatus.UNPROCESSABLE_ENTITY,
+                )
+        if not content.strip() and not normalized_file_ids:
             raise AppError(
                 code="invalid_message_content",
                 message="Message content must not be blank.",
@@ -141,6 +168,7 @@ class MessageSubmissionService:
                     content=content,
                     client_message_id=client_message_id,
                     title=cleaned_title,
+                    file_ids=normalized_file_ids,
                 )
             else:
                 result = await self._persist_existing_conversation_submission(
@@ -148,6 +176,7 @@ class MessageSubmissionService:
                     conversation_id=conversation_id,
                     content=content,
                     client_message_id=client_message_id,
+                    file_ids=normalized_file_ids,
                 )
         except IntegrityError as exc:
             constraint = extract_constraint_name(exc)
@@ -156,7 +185,9 @@ class MessageSubmissionService:
             replay = await self._resolve_integrity_error(
                 user_id=user_id,
                 conversation_id=conversation_id,
+                content=content,
                 client_message_id=client_message_id,
+                file_ids=normalized_file_ids,
             )
             if replay is None:
                 raise _message_persistence_failed() from exc
@@ -216,6 +247,7 @@ class MessageSubmissionService:
         content: str,
         client_message_id: UUID,
         title: str | None,
+        file_ids: tuple[int, ...],
     ) -> TurnSubmissionResult:
         async with session_scope(self._session_factory) as session:
             users = UserRepository(session)
@@ -234,6 +266,8 @@ class MessageSubmissionService:
                 return await self._replay_for_new_conversation(
                     session,
                     user_id=user_id,
+                    content=content,
+                    file_ids=file_ids,
                     existing=existing,
                 )
 
@@ -241,7 +275,23 @@ class MessageSubmissionService:
             if running_count >= self._max_active_loops_per_user:
                 raise _quota_exceeded()
 
-            resolved_title = title if title is not None else _derive_title(content)
+            now = datetime.now(UTC)
+            staged_files = await self._lock_and_validate_staging_files(
+                session,
+                user_id=user_id,
+                file_ids=file_ids,
+                conversation_id=None,
+                now=now,
+            )
+
+            resolved_title = (
+                title
+                if title is not None
+                else _derive_title(
+                    content,
+                    first_filename=(staged_files[0].filename if staged_files else None),
+                )
+            )
             conversation = await conversations.create_running_for_user(
                 user_id,
                 CreateConversation(title=resolved_title),
@@ -270,12 +320,23 @@ class MessageSubmissionService:
                     lease_ttl_seconds=self._lease_ttl_seconds,
                 ),
             )
+            bound_attachments = await self._bind_staged_files(
+                session,
+                user_id=user_id,
+                file_ids=file_ids,
+                conversation_id=conversation.id,
+                turn_id=turn.id,
+                message_id=message.id,
+                now=now,
+            )
             return TurnSubmissionResult(
                 conversation=conversation,
                 active_turn_id=turn.id,
                 user_message=message,
                 turn=turn,
                 final_message=None,
+                attachments=bound_attachments,
+                artifacts=(),
                 idempotent_replay=False,
             )
 
@@ -286,6 +347,7 @@ class MessageSubmissionService:
         conversation_id: int,
         content: str,
         client_message_id: UUID,
+        file_ids: tuple[int, ...],
     ) -> TurnSubmissionResult:
         async with session_scope(self._session_factory) as session:
             users = UserRepository(session)
@@ -311,6 +373,8 @@ class MessageSubmissionService:
                     session,
                     user_id=user_id,
                     conversation_id=conversation_id,
+                    content=content,
+                    file_ids=file_ids,
                     existing=existing,
                 )
 
@@ -319,6 +383,15 @@ class MessageSubmissionService:
             running_count = await conversations.count_running_for_user(user_id)
             if running_count >= self._max_active_loops_per_user:
                 raise _quota_exceeded()
+
+            now = datetime.now(UTC)
+            await self._lock_and_validate_staging_files(
+                session,
+                user_id=user_id,
+                file_ids=file_ids,
+                conversation_id=conversation_id,
+                now=now,
+            )
 
             sequence_no = await messages.next_sequence_no_while_conversation_locked(
                 user_id,
@@ -358,6 +431,15 @@ class MessageSubmissionService:
                     lease_ttl_seconds=self._lease_ttl_seconds,
                 ),
             )
+            bound_attachments = await self._bind_staged_files(
+                session,
+                user_id=user_id,
+                file_ids=file_ids,
+                conversation_id=conversation_id,
+                turn_id=turn.id,
+                message_id=message.id,
+                now=now,
+            )
             running = await conversations.mark_running(user_id, conversation_id)
             if running is None:
                 raise _conversation_busy()
@@ -367,15 +449,77 @@ class MessageSubmissionService:
                 user_message=message,
                 turn=turn,
                 final_message=None,
+                attachments=bound_attachments,
+                artifacts=(),
                 idempotent_replay=False,
             )
+
+    async def _lock_and_validate_staging_files(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: int,
+        file_ids: tuple[int, ...],
+        conversation_id: int | None,
+        now: datetime,
+    ) -> tuple[FileRecord, ...]:
+        if not file_ids:
+            return ()
+        assert self._file_service is not None
+        repo = FileRepository(session)
+        locked = await repo.lock_staging_uploads_for_user(user_id=user_id, file_ids=file_ids)
+        by_id = {row.id: row for row in locked}
+        if len(by_id) != len(file_ids):
+            raise file_not_found()
+        ordered: list[FileRecord] = []
+        for fid in file_ids:
+            row = by_id[fid]
+            if row.staging_expires_at is None or row.staging_expires_at <= now:
+                raise file_not_found()
+            ordered.append(row)
+        max_conv_files = self._file_service.settings.max_files_per_conversation
+        existing_count = (
+            await repo.count_active_for_conversation(user_id, conversation_id)
+            if conversation_id is not None
+            else 0
+        )
+        if existing_count + len(ordered) > max_conv_files:
+            raise file_quota_exceeded()
+        return tuple(ordered)
+
+    async def _bind_staged_files(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: int,
+        file_ids: tuple[int, ...],
+        conversation_id: int,
+        turn_id: int,
+        message_id: int,
+        now: datetime,
+    ) -> tuple[FileRecord, ...]:
+        if not file_ids:
+            return ()
+        bound = await FileRepository(session).bind_staging_to_turn(
+            user_id=user_id,
+            file_ids=file_ids,
+            conversation_id=conversation_id,
+            turn_id=turn_id,
+            message_id=message_id,
+            now=now,
+        )
+        if len(bound) != len(file_ids):
+            raise file_not_found()
+        return bound
 
     async def _resolve_integrity_error(
         self,
         *,
         user_id: int,
         conversation_id: int | None,
+        content: str,
         client_message_id: UUID,
+        file_ids: tuple[int, ...],
     ) -> TurnSubmissionResult | None:
         async with read_only_scope(self._session_factory, repeatable_read=True) as session:
             existing = await MessageRepository(session).find_by_user_client_message_id(
@@ -388,12 +532,16 @@ class MessageSubmissionService:
                 return await self._replay_for_new_conversation(
                     session,
                     user_id=user_id,
+                    content=content,
+                    file_ids=file_ids,
                     existing=existing,
                 )
             return await self._replay_for_existing_conversation(
                 session,
                 user_id=user_id,
                 conversation_id=conversation_id,
+                content=content,
+                file_ids=file_ids,
                 existing=existing,
             )
 
@@ -402,6 +550,8 @@ class MessageSubmissionService:
         session: AsyncSession,
         *,
         user_id: int,
+        content: str,
+        file_ids: tuple[int, ...],
         existing: MessageRecord,
     ) -> TurnSubmissionResult:
         if (
@@ -422,6 +572,8 @@ class MessageSubmissionService:
             user_id=user_id,
             conversation=conv_with_active.conversation,
             active_turn_id=conv_with_active.active_turn_id,
+            content=content,
+            file_ids=file_ids,
             existing=existing,
         )
 
@@ -431,6 +583,8 @@ class MessageSubmissionService:
         *,
         user_id: int,
         conversation_id: int,
+        content: str,
+        file_ids: tuple[int, ...],
         existing: MessageRecord,
     ) -> TurnSubmissionResult:
         if (
@@ -451,6 +605,8 @@ class MessageSubmissionService:
             user_id=user_id,
             conversation=conv_with_active.conversation,
             active_turn_id=conv_with_active.active_turn_id,
+            content=content,
+            file_ids=file_ids,
             existing=existing,
         )
 
@@ -461,8 +617,20 @@ class MessageSubmissionService:
         user_id: int,
         conversation: ConversationRecord,
         active_turn_id: int | None,
+        content: str,
+        file_ids: tuple[int, ...],
         existing: MessageRecord,
     ) -> TurnSubmissionResult:
+        if self._file_service is not None:
+            original_ids = await FileRepository(session).list_all_bound_upload_ids_for_message(
+                user_id=user_id,
+                message_id=existing.id,
+            )
+            if set(original_ids) != set(file_ids):
+                raise _client_message_id_conflict()
+        elif file_ids:
+            raise _client_message_id_conflict()
+        del content
         turns = TurnRepository(session)
         messages = MessageRepository(session)
         existing_turn = await turns.get_active_by_request_message_id(
@@ -479,12 +647,24 @@ class MessageSubmissionService:
                 conversation.id,
                 existing_turn.final_message_id,
             )
+        attachments: tuple[FileRecord, ...] = ()
+        artifacts: tuple[FileRecord, ...] = ()
+        if self._file_service is not None:
+            turn_files = await FileRepository(session).list_active_for_turns(
+                user_id=user_id,
+                conversation_id=conversation.id,
+                turn_ids=(existing_turn.id,),
+            )
+            attachments = tuple(f for f in turn_files if f.kind is FileKind.UPLOAD)
+            artifacts = tuple(f for f in turn_files if f.kind is FileKind.ARTIFACT)
         return TurnSubmissionResult(
             conversation=conversation,
             active_turn_id=active_turn_id,
             user_message=existing,
             turn=existing_turn,
             final_message=final_message,
+            attachments=attachments,
+            artifacts=artifacts,
             idempotent_replay=True,
         )
 
@@ -568,9 +748,13 @@ class MessageSubmissionService:
             )
 
 
-def _derive_title(content: str) -> str:
+def _derive_title(content: str, *, first_filename: str | None = None) -> str:
     cleaned = " ".join(content.split())
-    return cleaned[:AUTO_CONVERSATION_TITLE_LENGTH] or DEFAULT_CONVERSATION_TITLE
+    if cleaned:
+        return cleaned[:AUTO_CONVERSATION_TITLE_LENGTH]
+    if first_filename:
+        return f"附件：{first_filename}"[:AUTO_CONVERSATION_TITLE_LENGTH]
+    return DEFAULT_CONVERSATION_TITLE
 
 
 _conversation_not_found = conversation_not_found

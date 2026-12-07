@@ -73,7 +73,7 @@ async def clean_http_tables(http_engine: AsyncEngine) -> AsyncIterator[None]:
     async with http_engine.begin() as connection:
         await connection.execute(
             text(
-                "TRUNCATE TABLE sandboxes, turns, messages, conversations, users "
+                "TRUNCATE TABLE files, sandboxes, turns, messages, conversations, users "
                 "RESTART IDENTITY CASCADE"
             )
         )

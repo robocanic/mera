@@ -147,7 +147,7 @@ class CreateTurn(DatabaseModel):
 
 class CreateUserMessage(DatabaseModel):
     sequence_no: int = Field(gt=0)
-    content: str = Field(min_length=1)
+    content: str
     client_message_id: UUID
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
 

@@ -76,7 +76,7 @@ async def clean_plan11_state(
     async with plan11_engine.begin() as connection:
         await connection.execute(
             text(
-                "TRUNCATE TABLE sandboxes, turns, messages, conversations, users "
+                "TRUNCATE TABLE files, sandboxes, turns, messages, conversations, users "
                 "RESTART IDENTITY CASCADE"
             )
         )

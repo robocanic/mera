@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import logging
 import shlex
@@ -80,6 +79,27 @@ if len(data) > p["max_bytes"]:
     print(json.dumps({"ok": False, "error_code": "file_too_large"}))
     sys.exit(0)
 print(json.dumps({"ok": True, "data_b64": base64.b64encode(data).decode("ascii")}))
+"""
+
+_PREPARE_READ_SCRIPT = r"""
+import json, os, sys
+p = json.loads(os.environ["MERA_HELPER_PAYLOAD"])
+root = os.path.realpath(p["workspace_root"])
+target = os.path.realpath(p["path"])
+if target != root and not target.startswith(root + os.sep):
+    print(json.dumps({"ok": False, "error_code": "path_outside_workspace"}))
+    sys.exit(0)
+if not os.path.exists(target):
+    print(json.dumps({"ok": False, "error_code": "file_not_found"}))
+    sys.exit(0)
+if not os.path.isfile(target):
+    print(json.dumps({"ok": False, "error_code": "not_a_file"}))
+    sys.exit(0)
+size = os.path.getsize(target)
+if size > int(p["max_bytes"]):
+    print(json.dumps({"ok": False, "error_code": "file_too_large"}))
+    sys.exit(0)
+print(json.dumps({"ok": True, "resolved_path": target}))
 """
 
 _PREPARE_WRITE_SCRIPT = r"""
@@ -374,6 +394,16 @@ def build_read_bytes_helper(
         separators=(",", ":"),
     )
     return _READ_BYTES_SCRIPT, payload
+
+
+def build_prepare_read_helper(
+    *, workspace_root: str, path: str, max_bytes: int
+) -> tuple[str, str]:
+    payload = json.dumps(
+        {"workspace_root": workspace_root, "path": path, "max_bytes": max_bytes},
+        separators=(",", ":"),
+    )
+    return _PREPARE_READ_SCRIPT, payload
 
 
 def build_prepare_write_helper(*, workspace_root: str, path: str) -> tuple[str, str]:
@@ -672,15 +702,36 @@ class OpenSandboxProvider:
         *,
         max_bytes: int,
     ) -> bytes:
-        script, payload = build_read_bytes_helper(
+        script, payload = build_prepare_read_helper(
             workspace_root=handle.workspace_root,
             path=path,
             max_bytes=max_bytes,
         )
-        parsed = await self._run_helper_json(handle, script, payload, _ReadBytesResponse)
-        if not parsed.ok or parsed.data_b64 is None:
-            raise _raise_helper_error(parsed.error_code)
-        return base64.b64decode(parsed.data_b64.encode("ascii"))
+        client, from_cache = await self._acquire_client(handle.external_sandbox_id)
+        try:
+            parsed = await self._run_helper_json_with_client(
+                client,
+                workspace_root=handle.workspace_root,
+                script=script,
+                payload=payload,
+                response_cls=_PrepareWriteResponse,
+            )
+            if not parsed.ok or parsed.resolved_path is None:
+                raise _raise_helper_error(parsed.error_code)
+            raw = await client.files.read_bytes(
+                parsed.resolved_path,
+                offset=0,
+                limit=max_bytes + 1,
+            )
+        except SandboxException as exc:
+            await self._handle_operation_error(
+                handle.external_sandbox_id,
+                exc,
+                from_cache=from_cache,
+            )
+        if len(raw) > max_bytes:
+            raise SandboxError(SandboxErrorCode.FILE_TOO_LARGE)
+        return raw
 
     async def write_file_bytes(
         self,

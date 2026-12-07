@@ -10,6 +10,17 @@ from backend.app.services.conversations import (
     TurnDetailPage,
     TurnDetailRecord,
 )
+from backend.app.services.files import (
+    FileContentStream,
+    FilePage,
+    FileReapSummary,
+    FileService,
+    PersistSandboxFileOutcome,
+    PresignedPartItem,
+    UploadInitMultipartResult,
+    UploadInitSingleResult,
+    UploadPartsResult,
+)
 from backend.app.services.loop_recovery import LoopRecoveryError, LoopRecoveryService
 from backend.app.services.message_submission import (
     MessageSubmissionService,
@@ -41,9 +52,15 @@ __all__ = [
     "ConversationStreamingService",
     "CorruptStreamEventError",
     "DisabledAgentLoopLauncher",
+    "FileContentStream",
+    "FilePage",
+    "FileReapSummary",
+    "FileService",
     "LoopRecoveryError",
     "LoopRecoveryService",
     "MessageSubmissionService",
+    "PersistSandboxFileOutcome",
+    "PresignedPartItem",
     "RedisAgentEventSink",
     "RedisStreamEntry",
     "RedisStreamId",
@@ -51,6 +68,9 @@ __all__ = [
     "TurnDetailPage",
     "TurnDetailRecord",
     "TurnSubmissionResult",
+    "UploadInitMultipartResult",
+    "UploadInitSingleResult",
+    "UploadPartsResult",
     "select_stream_cursor",
     "serialize_sse_event",
 ]

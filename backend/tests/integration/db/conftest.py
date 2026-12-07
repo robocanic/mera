@@ -50,7 +50,7 @@ async def clean_business_tables(database_engine: AsyncEngine) -> AsyncIterator[N
     async with database_engine.begin() as connection:
         await connection.execute(
             text(
-                "TRUNCATE TABLE sandboxes, messages, turns, conversations, users "
+                "TRUNCATE TABLE files, sandboxes, messages, turns, conversations, users "
                 "RESTART IDENTITY CASCADE"
             )
         )
