@@ -54,7 +54,7 @@ async def test_executor_injects_server_context_and_snapshot_preserves_schema() -
         )
     )
 
-    assert result.content == '{"echo":"hello"}'
+    assert result.content == '{"data":{"echo":"hello"},"ok":true}'
     assert trace.entries == ["echo:hello"]
     assert trace.contexts == [exec_context]
     assert tool.args_schema is FakeToolArguments

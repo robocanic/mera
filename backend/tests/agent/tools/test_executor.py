@@ -65,10 +65,16 @@ async def test_executor_validates_json_schema_and_unknown_tools() -> None:
     invalid = await tools.executor.execute(invocation("echo", '{"missing":"value"}'))
     unknown = await tools.executor.execute(invocation("missing", "{}"))
 
-    assert valid == ToolExecutionResult(success=True, content='{"echo":"ok"}')
+    assert valid == ToolExecutionResult(
+        success=True,
+        content='{"data":{"echo":"ok"},"ok":true}',
+    )
     assert malformed.error_code == ToolErrorCode.INVALID_ARGUMENTS
+    assert json.loads(malformed.content)["ok"] is False
+    assert json.loads(malformed.content)["error"]["code"] == ToolErrorCode.INVALID_ARGUMENTS
     assert invalid.error_code == ToolErrorCode.INVALID_ARGUMENTS
     assert unknown.error_code == ToolErrorCode.NOT_FOUND
+    assert json.loads(unknown.content)["ok"] is False
     assert trace.entries == ["echo:ok"]
 
 
@@ -127,7 +133,7 @@ async def test_output_limit_applies_to_utf8_bytes() -> None:
         execution_context: AgentExecutionContext,
     ) -> ToolOutput:
         del arguments, execution_context
-        return ToolOutput(root="四个汉字")
+        return ToolOutput.success("四个汉字")
 
     tools = registry(max_output_bytes=4)
     tools.register(
@@ -152,8 +158,8 @@ async def test_sensitive_output_is_redacted_before_reaching_model() -> None:
         execution_context: AgentExecutionContext,
     ) -> ToolOutput:
         del arguments, execution_context
-        return ToolOutput(
-            root="api_key=sk-exampleSecret123 Authorization: Bearer abc.def.ghi"
+        return ToolOutput.success(
+            "api_key=sk-exampleSecret123 Authorization: Bearer abc.def.ghi"
         )
 
     tools = registry()
@@ -181,8 +187,8 @@ async def test_sensitive_keys_are_recursively_redacted_in_structured_output() ->
         execution_context: AgentExecutionContext,
     ) -> ToolOutput:
         del arguments, execution_context
-        return ToolOutput(
-            root={
+        return ToolOutput.success(
+            {
                 "nested": {
                     "api_key": "plain-secret-value",
                     "client_secret": "nested-client-secret",
@@ -244,7 +250,7 @@ async def test_tool_definition_and_executor_reject_reserved_turn_id() -> None:
         execution_context: AgentExecutionContext,
     ) -> ToolOutput:
         del arguments, execution_context
-        return ToolOutput(root="ok")
+        return ToolOutput.success("ok")
 
     with pytest.raises(ValidationError):
         ToolDefinition(
@@ -359,7 +365,7 @@ async def test_secrets_only_redaction_preserves_code_identifiers_but_redacts_tok
         execution_context: AgentExecutionContext,
     ) -> ToolOutput:
         del arguments, execution_context
-        return ToolOutput(root={"ok": True, "content": sample})
+        return ToolOutput.success({"content": sample})
 
     tools = registry(max_output_bytes=8_192)
     tools.register(
@@ -387,8 +393,28 @@ async def test_secrets_only_redaction_preserves_code_identifiers_but_redacts_tok
     ws_res = await tools.executor.execute(invocation("workspace_reader", '{"value":"x"}'))
     assert ws_res.success is True
     payload = json.loads(ws_res.content)
-    assert "def login(password: str, token: str):" in payload["content"]
-    assert "api_key = os.getenv('KEY')" in payload["content"]
-    assert "eyJhbGciOiJIUzI1NiJ9" not in payload["content"]
-    assert "sk-proj-1234567890abcdef" not in payload["content"]
-    assert "Bearer [REDACTED]" in payload["content"]
+    assert payload["ok"] is True
+    content = payload["data"]["content"]
+    assert "def login(password: str, token: str):" in content
+    assert "api_key = os.getenv('KEY')" in content
+    assert "eyJhbGciOiJIUzI1NiJ9" not in content
+    assert "sk-proj-1234567890abcdef" not in content
+    assert "Bearer [REDACTED]" in content
+
+
+def test_tool_output_envelope_validates_ok_data_error_invariants() -> None:
+    ok_env = ToolOutput.success({"k": 1}, meta={"sandbox_reset": False}).to_envelope_dict()
+    assert ok_env == {"ok": True, "data": {"k": 1}, "meta": {"sandbox_reset": False}}
+
+    err_env = ToolOutput.failure("bad", "oops", details={"line": 3}).to_envelope_dict()
+    assert err_env == {
+        "ok": False,
+        "error": {"code": "bad", "message": "oops", "details": {"line": 3}},
+    }
+
+    with pytest.raises(ValidationError):
+        ToolOutput(ok=False)
+    with pytest.raises(ValidationError):
+        ToolOutput(ok=True, data={"x": 1}, error={"code": "e", "message": "m"})  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        ToolOutput(ok=False, data={"x": 1}, error={"code": "e", "message": "m"})  # type: ignore[arg-type]

@@ -70,18 +70,13 @@ class GrepArguments(BaseModel):
 def _error_output(
     exc: SandboxError,
     *,
-    extra: dict[str, JsonValue] | None = None,
+    details: dict[str, JsonValue] | None = None,
 ) -> ToolOutput:
-    payload: dict[str, JsonValue] = {
-        "ok": False,
-        "error": {
-            "code": exc.code.value,
-            "message": exc.safe_message,
-        },
-    }
-    if extra:
-        payload.update(extra)
-    return ToolOutput(root=payload)
+    return ToolOutput.failure(
+        exc.code.value,
+        exc.safe_message,
+        details=details,
+    )
 
 
 def create_sandbox_tools(
@@ -113,7 +108,7 @@ def create_sandbox_tools(
         except SandboxCommandTimeoutError as exc:
             return _error_output(
                 exc,
-                extra={
+                details={
                     "stdout": exc.stdout,
                     "stderr": exc.stderr,
                     "truncated": exc.truncated,
@@ -124,17 +119,16 @@ def create_sandbox_tools(
             return _error_output(exc)
 
         res = outcome.result
-        return ToolOutput(
-            root={
-                "ok": True,
+        return ToolOutput.success(
+            {
                 "exit_code": res.exit_code,
                 "stdout": res.stdout,
                 "stderr": res.stderr,
                 "truncated": res.truncated,
                 "duration_ms": res.duration_ms,
                 "cwd": res.cwd,
-                "sandbox_reset": outcome.sandbox_reset,
-            }
+            },
+            meta={"sandbox_reset": outcome.sandbox_reset},
         )
 
     async def handle_read_file(
@@ -154,17 +148,16 @@ def create_sandbox_tools(
             return _error_output(exc)
 
         res = outcome.result
-        return ToolOutput(
-            root={
-                "ok": True,
+        return ToolOutput.success(
+            {
                 "path": res.path,
                 "content": res.content,
                 "start_line": res.start_line,
                 "end_line": res.end_line,
                 "total_lines": res.total_lines,
                 "truncated": res.truncated,
-                "sandbox_reset": outcome.sandbox_reset,
-            }
+            },
+            meta={"sandbox_reset": outcome.sandbox_reset},
         )
 
     async def handle_write_file(
@@ -182,13 +175,12 @@ def create_sandbox_tools(
         except SandboxError as exc:
             return _error_output(exc)
 
-        return ToolOutput(
-            root={
-                "ok": True,
+        return ToolOutput.success(
+            {
                 "path": outcome.path,
                 "bytes_written": outcome.bytes_written,
-                "sandbox_reset": outcome.sandbox_reset,
-            }
+            },
+            meta={"sandbox_reset": outcome.sandbox_reset},
         )
 
     async def handle_edit_file(
@@ -208,13 +200,12 @@ def create_sandbox_tools(
         except SandboxError as exc:
             return _error_output(exc)
 
-        return ToolOutput(
-            root={
-                "ok": True,
+        return ToolOutput.success(
+            {
                 "path": outcome.path,
                 "replacements": outcome.replacements,
-                "sandbox_reset": outcome.sandbox_reset,
-            }
+            },
+            meta={"sandbox_reset": outcome.sandbox_reset},
         )
 
     async def handle_glob(
@@ -241,15 +232,14 @@ def create_sandbox_tools(
             }
             for item in res.matches
         ]
-        return ToolOutput(
-            root={
-                "ok": True,
+        return ToolOutput.success(
+            {
                 "base_path": res.base_path,
                 "matches": matches,
                 "total_matches": res.total_matches,
                 "truncated": res.truncated,
-                "sandbox_reset": outcome.sandbox_reset,
-            }
+            },
+            meta={"sandbox_reset": outcome.sandbox_reset},
         )
 
     async def handle_grep(
@@ -279,14 +269,13 @@ def create_sandbox_tools(
             }
             for item in res.matches
         ]
-        return ToolOutput(
-            root={
-                "ok": True,
+        return ToolOutput.success(
+            {
                 "matches": matches,
                 "total_matches": res.total_matches,
                 "truncated": res.truncated,
-                "sandbox_reset": outcome.sandbox_reset,
-            }
+            },
+            meta={"sandbox_reset": outcome.sandbox_reset},
         )
 
     return (

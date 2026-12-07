@@ -206,16 +206,16 @@ backend/app/
 
 ### 4.6 6 个对齐 Claude Code 的 Native Tools
 
-全部工具均配置 `extra="forbid"`，禁止模型传入保留上下文字段（`user_id`、`conversation_id`、`request_message_id`、`turn_id`），并全部经过现有 `ToolExecutor` 的脱敏与字节上限校验。
+全部工具均配置 `extra="forbid"`，禁止模型传入保留上下文字段（`user_id`、`conversation_id`、`request_message_id`、`turn_id`），并全部经过现有 `ToolExecutor` 的脱敏与字节上限校验。所有工具（含执行器级错误）统一采用标准 JSON 信封：成功 `{"ok": true, "data": {...}, "meta"?: {"sandbox_reset": bool}}`，失败 `{"ok": false, "error": {"code": "...", "message": "...", "details"?: {...}}}`。
 
-| Tool 名称 | `has_side_effects` | 核心入参（均为闭合 Pydantic Schema） | 核心返回结构 |
+| Tool 名称 | `has_side_effects` | 核心入参（均为闭合 Pydantic Schema） | `data` 核心字段（另附 `meta.sandbox_reset`） |
 | --- | --- | --- | --- |
-| `bash` | `True` | `command: str`（非空，长度上限）、`cwd: str | None = None`（相对 `/workspace` 或其子路径）、`timeout_seconds: int | None = None`（受配置上限钳制） | `ok`, `exit_code`, `stdout`, `stderr`, `truncated`, `duration_ms`, `cwd`, `sandbox_reset` |
-| `read_file` | `False` | `path: str`、`offset: int = 1`（1-based 起始行）、`limit: int = 200`（受配置上限钳制） | `ok`, `path`, `content`（带 `行号\|内容` 格式）, `start_line`, `end_line`, `total_lines`, `truncated`, `sandbox_reset` |
-| `write_file` | `True` | `path: str`、`content: str`（受单次写入字节上限约束） | `ok`, `path`, `bytes_written`, `sandbox_reset` |
-| `edit_file` | `True` | `path: str`、`old_string: str`（非空）、`new_string: str`、`replace_all: bool = False` | `ok`, `path`, `replacements`, `sandbox_reset` |
-| `glob` | `False` | `pattern: str`（非空 glob 模式）、`path: str | None = None`（起始目录，默认 `/workspace`） | `ok`, `base_path`, `matches: list[FileMatch]`（含相对路径/大小/类型）, `total_matches`, `truncated`, `sandbox_reset` |
-| `grep` | `False` | `pattern: str`（正则或字面量）、`path: str | None = None`、`glob: str | None = None`、`case_sensitive: bool = True`、`max_results: int = 50` | `ok`, `matches: list[GrepMatch]`（`path`/`line_number`/`line`）, `total_matches`, `truncated`, `sandbox_reset` |
+| `bash` | `True` | `command: str`（非空，长度上限）、`cwd: str \| None = None`（相对 `/workspace` 或其子路径）、`timeout_seconds: int \| None = None`（受配置上限钳制） | `exit_code`, `stdout`, `stderr`, `truncated`, `duration_ms`, `cwd` |
+| `read_file` | `False` | `path: str`、`offset: int = 1`（1-based 起始行）、`limit: int = 200`（受配置上限钳制） | `path`, `content`（带 `行号\|内容` 格式）, `start_line`, `end_line`, `total_lines`, `truncated` |
+| `write_file` | `True` | `path: str`、`content: str`（受单次写入字节上限约束） | `path`, `bytes_written` |
+| `edit_file` | `True` | `path: str`、`old_string: str`（非空）、`new_string: str`、`replace_all: bool = False` | `path`, `replacements` |
+| `glob` | `False` | `pattern: str`（非空 glob 模式）、`path: str \| None = None`（起始目录，默认 `/workspace`） | `base_path`, `matches: list[FileMatch]`（含相对路径/大小/类型）, `total_matches`, `truncated` |
+| `grep` | `False` | `pattern: str`（正则或字面量）、`path: str \| None = None`、`glob: str \| None = None`、`case_sensitive: bool = True`、`max_results: int = 50` | `matches: list[GrepMatch]`（`path`/`line_number`/`line`）, `total_matches`, `truncated` |
 
 关键 ACI 防呆（Poka-Yoke）与实现约束：
 - **路径护栏（`path_guard.py`）**：
@@ -224,7 +224,7 @@ backend/app/
   - 符号链接（symlink）逃逸防护：文件读写/切片/遍历在沙箱侧校验规范真实路径（`realpath`）不越界出 `/workspace`。
 - **`bash` 退出码语义与防呆截断**：
   - 命令正常执行结束（无论 `exit_code == 0` 还是非零退出码如测试失败/脚本报错）均返回 `ok: true` 及对应 `exit_code`、`stdout`、`stderr`（对齐 `web_fetch` HTTP 404 返回 `ok: true` 的既有语义），交由模型自行排查修复。
-  - 命令超过单次超时上限时，由沙箱层捕获并返回结构化 `ToolOutput`（`ok: false`, `error.code: "sandbox_command_timeout"`，并附带已收集的截断后 `stdout`/`stderr` 与 `duration_ms`），避免直接抛 `TimeoutError` 丢失现场输出。
+  - 命令超过单次超时上限时，由沙箱层捕获并返回结构化 `ToolOutput`（`ok: false`, `error.code: "sandbox_command_timeout"`，`error.details` 附带已收集的截断后 `stdout`/`stderr`/`truncated`/`duration_ms`），避免直接抛 `TimeoutError` 丢失现场输出。
   - 以非交互式方式运行（关闭 stdin / `< /dev/null`、`TERM=dumb`、`CI=true` 等），避免交互式提示永久挂起。
   - `stdout` 与 `stderr` 各自按 `exec_max_output_bytes` 做**头尾保留截断**（保留头部上下文 + 尾部报错堆栈，中间标注省略字节数），确保不会因大输出触发 `ToolExecutor` 的 `tool_output_too_large` 而丢光报错信息。
 - **`read_file` 与 `edit_file` 字节上限语义（架构师决定，可审阅调整）**：
@@ -302,7 +302,7 @@ sandbox:
 ### 4.9 稳定错误码与传输契约边界
 
 沿用 Phase 1.2 `web_fetch` 已冻结的可恢复错误契约（架构师决定，可审阅调整）：
-- **沙箱业务与可恢复错误全部通过 `ToolOutput({"ok": False, "error": {"code": ..., "message": ...}, ...})` 返回**（由 `ToolExecutor` 正常封装为 `ToolExecutionResult(success=True)` 交回模型自纠）。
+- **所有工具与执行器错误统一使用 `ToolOutput` 信封**：成功为 `{"ok": true, "data": ..., "meta"?: {...}}`，失败为 `{"ok": false, "error": {"code": ..., "message": ..., "details"?: {...}}}`。沙箱业务与可恢复错误通过 `ToolOutput.failure(...)` 返回（由 `ToolExecutor` 正常封装为 `ToolExecutionResult(success=True)` 交回模型自纠）。
 - **`ToolExecutionResult(success=False, error_code=...)` 与 SSE `agent.tool.failed` 严格保留给现有 5 个 `ToolExecutor` 级契约/兜底错误**（`tool_not_found`、`tool_invalid_arguments`、`tool_timeout`、`tool_output_too_large`、`tool_execution_failed`）。这样可以保持 Phase 1 的 `ToolExecutionMiddleware`、SSE 协议、`Message.metadata` 与前端 `errors/catalog.ts` 零破坏。
 - 所有错误消息面向模型脱敏输出，不得包含内部 URL、Docker/K8s 报错或原始堆栈：
   - `sandbox_unavailable`：沙箱服务不可达或内部创建/连接故障

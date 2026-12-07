@@ -111,7 +111,7 @@ class ToolExecutor(BaseToolExecutor):
             return tool_error_result(ToolErrorCode.EXECUTION_FAILED)
 
         serialized = _serialize_value(
-            _redact_json(output.root, mode=definition.output_redaction)
+            _redact_json(output.to_envelope_dict(), mode=definition.output_redaction)
         )
         max_output_bytes = definition.max_output_bytes or self._default_max_output_bytes
         if len(serialized.encode("utf-8")) > max_output_bytes:

@@ -46,7 +46,7 @@
 - 激活 `ToolDefinition.has_side_effects`：
   - `read_file`、`glob`、`grep` 标记 `has_side_effects=False`，可与 `web_fetch` 及同类只读工具并发执行。
   - `bash`、`write_file`、`edit_file` 标记 `has_side_effects=True`，在 `ParallelToolBatch` 内触发数组顺序读写屏障，确保同一 assistant 消息内 `write_file` → `bash` 等有序依赖不会发生竞态。
-- 可恢复错误沿用 Phase 1.2 `web_fetch` 模式通过 `ToolOutput(ok=False, error=...)` 返回（`bash` 正常退出但非零 `exit_code` 返回 `ok=True`），不改动现有 SSE `agent.tool.failed` 与前端错误目录契约。
+- 所有工具（含执行器错误与 6 个沙箱工具、`web_fetch`）统一采用 `ToolOutput` 闭合信封：成功 `{"ok": true, "data": ..., "meta"?: {...}}`（沙箱工具携带 `meta.sandbox_reset`），失败 `{"ok": false, "error": {"code": ..., "message": ..., "details"?: {...}}}`；`bash` 正常退出但非零 `exit_code` 返回 `ok=true`，不改动现有 SSE `agent.tool.failed` 与前端错误目录契约。
 - 为 `ToolDefinition` 新增 `output_redaction: ToolOutputRedaction = STRICT`；6 个沙箱工具使用 `SECRETS_ONLY`（仅脱敏 `Bearer ...` 与 `sk-...` 等高置信度凭据，避免 `password: str`、`token = ...` 被误替换为 `[REDACTED]` 导致 `read_file` → `edit_file` 失败）。
 - `read_file` 的 `read_max_bytes`（128 KiB）只限制单次返回切片，支持分页读取大文件；`edit_file` 受 `write_max_bytes`（512 KiB）约束，保证可写文件均可编辑。
 

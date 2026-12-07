@@ -215,9 +215,11 @@ async def test_vertical_sandbox_turn_reuse_readiness_and_delete_cleanup(
                 for m in msgs_resp.json()["items"]
                 if m["role"] == "tool"
             ]
+            assert all(item["ok"] is True and "data" in item for item in tool_contents)
             assert any(
-                "password: str" in str(item.get("content", ""))
+                "password: str" in str(item["data"].get("content", ""))
                 for item in tool_contents
+                if isinstance(item.get("data"), dict)
             )
 
             # Delete conversation -> atomically marks destroyed and destroys remote sandbox

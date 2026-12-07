@@ -1,5 +1,10 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "envelope": {
+    "success": ["ok", "data", "meta"],
+    "failure": ["ok", "error"],
+    "sandbox_meta_fields": ["sandbox_reset"]
+  },
   "workspace_root": "/workspace",
   "output_redaction_mode": "secrets_only",
   "tools": [
@@ -11,15 +16,13 @@
         "optional": ["cwd", "timeout_seconds"],
         "extra": "forbid"
       },
-      "success_fields": [
-        "ok",
+      "data_fields": [
         "exit_code",
         "stdout",
         "stderr",
         "truncated",
         "duration_ms",
-        "cwd",
-        "sandbox_reset"
+        "cwd"
       ],
       "nonzero_exit_is_ok": true
     },
@@ -31,15 +34,13 @@
         "optional": ["offset", "limit"],
         "extra": "forbid"
       },
-      "success_fields": [
-        "ok",
+      "data_fields": [
         "path",
         "content",
         "start_line",
         "end_line",
         "total_lines",
-        "truncated",
-        "sandbox_reset"
+        "truncated"
       ]
     },
     {
@@ -50,11 +51,9 @@
         "optional": [],
         "extra": "forbid"
       },
-      "success_fields": [
-        "ok",
+      "data_fields": [
         "path",
-        "bytes_written",
-        "sandbox_reset"
+        "bytes_written"
       ]
     },
     {
@@ -65,11 +64,9 @@
         "optional": ["replace_all"],
         "extra": "forbid"
       },
-      "success_fields": [
-        "ok",
+      "data_fields": [
         "path",
-        "replacements",
-        "sandbox_reset"
+        "replacements"
       ]
     },
     {
@@ -80,13 +77,11 @@
         "optional": ["path"],
         "extra": "forbid"
       },
-      "success_fields": [
-        "ok",
+      "data_fields": [
         "base_path",
         "matches",
         "total_matches",
-        "truncated",
-        "sandbox_reset"
+        "truncated"
       ]
     },
     {
@@ -97,12 +92,10 @@
         "optional": ["path", "glob", "case_sensitive", "max_results"],
         "extra": "forbid"
       },
-      "success_fields": [
-        "ok",
+      "data_fields": [
         "matches",
         "total_matches",
-        "truncated",
-        "sandbox_reset"
+        "truncated"
       ]
     }
   ],

@@ -278,7 +278,7 @@ def _counting_barrier_tool(
         if entered == expected_count:
             started.set()
         await release.wait()
-        return ToolOutput(root={"echo": parsed.value})
+        return ToolOutput.success({"echo": parsed.value})
 
     return ToolDefinition(
         name="echo",

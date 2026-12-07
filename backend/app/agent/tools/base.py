@@ -10,7 +10,6 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
-    RootModel,
     TypeAdapter,
     model_validator,
 )
@@ -48,10 +47,17 @@ TOOL_ERROR_MESSAGES: dict[ToolErrorCode, str] = {
 }
 
 
-def format_tool_error_content(code: str, message: str) -> str:
-    """Serialize the canonical tool error JSON envelope."""
+def format_tool_error_content(
+    code: str,
+    message: str,
+    *,
+    details: dict[str, JsonValue] | None = None,
+) -> str:
+    """Serialize the canonical unified tool error JSON envelope."""
+    envelope = ToolOutput.failure(code, message, details=details).to_envelope_dict()
     return json.dumps(
-        {"error": {"code": code, "message": message}},
+        envelope,
+        ensure_ascii=False,
         separators=(",", ":"),
         sort_keys=True,
     )
@@ -94,10 +100,85 @@ class ToolBatchAbortedError(ToolBatchError):
     """Raised in waiting calls after another call fatally aborts the batch."""
 
 
-class ToolOutput(RootModel[JsonValue]):
-    """Validated JSON-compatible output from an application Tool."""
+class ToolErrorPayload(BaseModel):
+    """Canonical error object inside the unified Tool response envelope."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    code: str = Field(min_length=1)
+    message: str = Field(min_length=1)
+    details: dict[str, JsonValue] | None = None
+
+
+class ToolOutput(BaseModel):
+    """Unified Tool response envelope returned to models and persisted for UI rendering.
+
+    Success JSON: {"ok": true, "data": <json>, "meta"?: {...}}
+    Failure JSON: {"ok": false, "error": {"code": "...", "message": "...", "details"?: {...}}, "meta"?: {...}}
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ok: bool
+    data: JsonValue | None = None
+    error: ToolErrorPayload | None = None
+    meta: dict[str, JsonValue] | None = None
+
+    @model_validator(mode="after")
+    def validate_envelope_shape(self) -> "ToolOutput":
+        if self.ok:
+            if self.error is not None:
+                raise ValueError("Successful ToolOutput cannot include error.")
+        else:
+            if self.error is None:
+                raise ValueError("Failed ToolOutput requires error.")
+            if self.data is not None:
+                raise ValueError("Failed ToolOutput cannot include data.")
+        return self
+
+    def to_envelope_dict(self) -> dict[str, JsonValue]:
+        """Serialize to the canonical minimal JSON object (omitting None optional fields)."""
+        payload: dict[str, JsonValue] = {"ok": self.ok}
+        if self.ok:
+            payload["data"] = self.data
+        else:
+            assert self.error is not None
+            err: dict[str, JsonValue] = {
+                "code": self.error.code,
+                "message": self.error.message,
+            }
+            if self.error.details is not None:
+                err["details"] = self.error.details
+            payload["error"] = err
+        if self.meta is not None:
+            payload["meta"] = self.meta
+        return payload
+
+    @classmethod
+    def success(
+        cls,
+        data: JsonValue,
+        *,
+        meta: dict[str, JsonValue] | None = None,
+    ) -> "ToolOutput":
+        """Build a canonical successful ToolOutput envelope."""
+        return cls(ok=True, data=data, meta=meta)
+
+    @classmethod
+    def failure(
+        cls,
+        code: str,
+        message: str,
+        *,
+        details: dict[str, JsonValue] | None = None,
+        meta: dict[str, JsonValue] | None = None,
+    ) -> "ToolOutput":
+        """Build a canonical failed ToolOutput envelope."""
+        return cls(
+            ok=False,
+            error=ToolErrorPayload(code=code, message=message, details=details),
+            meta=meta,
+        )
 
 
 class ToolOutputRedaction(StrEnum):

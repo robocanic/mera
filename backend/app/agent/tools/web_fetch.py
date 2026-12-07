@@ -250,9 +250,8 @@ async def _fetch(
                     return _policy_failure("response_too_large")
                 body.extend(chunk)
 
-            return ToolOutput(
-                root={
-                    "ok": True,
+            return ToolOutput.success(
+                {
                     "url": str(url),
                     "status_code": response.status_code,
                     "media_type": media_type,
@@ -342,12 +341,4 @@ def _decode_body(body: bytearray, encoding: str | None) -> str:
 
 
 def _policy_failure(code: str) -> ToolOutput:
-    return ToolOutput(
-        root={
-            "ok": False,
-            "error": {
-                "code": code,
-                "message": _ERROR_MESSAGES[code],
-            },
-        }
-    )
+    return ToolOutput.failure(code, _ERROR_MESSAGES[code])

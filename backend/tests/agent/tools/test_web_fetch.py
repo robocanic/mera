@@ -85,10 +85,12 @@ async def test_fetches_allowlisted_public_text_without_forwarding_credentials() 
     assert result.success
     assert payload(result) == {
         "ok": True,
-        "url": "https://example.com/page?q=mera",
-        "status_code": 404,
-        "media_type": "text/html",
-        "content": "not found",
+        "data": {
+            "url": "https://example.com/page?q=mera",
+            "status_code": 404,
+            "media_type": "text/html",
+            "content": "not found",
+        },
     }
 
 
@@ -116,7 +118,9 @@ async def test_matches_unicode_url_host_against_idna_allowlist() -> None:
     result = await tools.executor.execute(invocation("https://例子.测试/"))
 
     assert result.success
-    assert payload(result)["content"] == "idna"
+    data = payload(result)["data"]
+    assert isinstance(data, dict)
+    assert data["content"] == "idna"
 
 
 @pytest.mark.asyncio
@@ -144,7 +148,9 @@ async def test_allow_all_mode_accepts_an_unlisted_public_host() -> None:
     result = await tools.executor.execute(invocation("https://public.example/"))
 
     assert result.success
-    assert payload(result)["content"] == "public"
+    data = payload(result)["data"]
+    assert isinstance(data, dict)
+    assert data["content"] == "public"
 
 
 @pytest.mark.asyncio

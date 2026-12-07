@@ -6,7 +6,6 @@ import asyncio
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from typing import cast
 from uuid import uuid4
 
 import httpx
@@ -513,7 +512,9 @@ async def test_web_fetch_sends_identity_encoding_and_pinned_backend_connects_to_
         args,
         AgentExecutionContext(user_id=1, conversation_id=2, request_message_id=3, turn_id=4),
     )
-    assert cast(dict[str, object], output.root)["ok"] is True
+    assert output.ok is True
+    assert isinstance(output.data, dict)
+    assert output.data["content"] == "hello plain"
     assert captured_headers.get("accept-encoding") == "identity"
 
     # Verify _PinnedPublicNetworkBackend connects to pinned IP instead of re-resolving hostname.

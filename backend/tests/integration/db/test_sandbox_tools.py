@@ -138,15 +138,18 @@ async def test_six_sandbox_tools_workflow_and_error_envelopes(
         w = await call_tool("write_file", {"path": "src/auth.py", "content": code})
         assert w == {
             "ok": True,
-            "path": "src/auth.py",
-            "bytes_written": len(code.encode("utf-8")),
-            "sandbox_reset": False,
+            "data": {
+                "path": "src/auth.py",
+                "bytes_written": len(code.encode("utf-8")),
+            },
+            "meta": {"sandbox_reset": False},
         }
 
         # 2. read_file preserves password/token verbatim so edit_file succeeds!
         r = await call_tool("read_file", {"path": "src/auth.py", "offset": 1, "limit": 10})
         assert r["ok"] is True
-        assert "1|def auth(password: str, token: str) -> bool:" in str(r["content"])
+        assert r["meta"] == {"sandbox_reset": False}
+        assert "1|def auth(password: str, token: str) -> bool:" in str(r["data"]["content"])  # type: ignore[index]
 
         # 3. edit_file replaces target cleanly
         e = await call_tool(
@@ -159,35 +162,40 @@ async def test_six_sandbox_tools_workflow_and_error_envelopes(
         )
         assert e == {
             "ok": True,
-            "path": "src/auth.py",
-            "replacements": 1,
-            "sandbox_reset": False,
+            "data": {
+                "path": "src/auth.py",
+                "replacements": 1,
+            },
+            "meta": {"sandbox_reset": False},
         }
 
         # 4. glob finds src/auth.py
         g = await call_tool("glob", {"pattern": "**/*.py"})
         assert g["ok"] is True
-        assert g["total_matches"] == 1
+        assert g["data"]["total_matches"] == 1  # type: ignore[index]
+        assert g["meta"] == {"sandbox_reset": False}
 
         # 5. grep matches updated text
         gr = await call_tool("grep", {"pattern": "password and token"})
         assert gr["ok"] is True
-        assert gr["total_matches"] == 1
+        assert gr["data"]["total_matches"] == 1  # type: ignore[index]
+        assert gr["meta"] == {"sandbox_reset": False}
 
         # 6. bash: exit_code=0 -> ok=True; non-zero exit -> ok=True; timeout -> ok=False
         b_ok = await call_tool("bash", {"command": "python3 src/auth.py"})
         assert b_ok["ok"] is True
-        assert b_ok["exit_code"] == 0
+        assert b_ok["data"]["exit_code"] == 0  # type: ignore[index]
+        assert b_ok["meta"] == {"sandbox_reset": False}
 
         b_nonzero = await call_tool("bash", {"command": "fail_cmd"})
         assert b_nonzero["ok"] is True
-        assert b_nonzero["exit_code"] == 2
-        assert b_nonzero["stderr"] == "AssertionError: bad"
+        assert b_nonzero["data"]["exit_code"] == 2  # type: ignore[index]
+        assert b_nonzero["data"]["stderr"] == "AssertionError: bad"  # type: ignore[index]
 
         b_timeout = await call_tool("bash", {"command": "hang_cmd"})
         assert b_timeout["ok"] is False
         assert b_timeout["error"]["code"] == "sandbox_command_timeout"  # type: ignore[index]
-        assert b_timeout["stdout"] == "before timeout"
+        assert b_timeout["error"]["details"]["stdout"] == "before timeout"  # type: ignore[index]
 
         # Path outside workspace returns structured ok=False envelope
         escape = await call_tool("read_file", {"path": "../../etc/passwd"})

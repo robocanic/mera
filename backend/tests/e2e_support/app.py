@@ -323,7 +323,7 @@ def _scenario_tool(scenario: E2EScenarioState) -> ToolDefinition:
         parsed = FakeToolArguments.model_validate(arguments)
         scenario.tool_call_count += 1
         scenario.tool_completed.set()
-        return ToolOutput(root={"echo": f"{parsed.value}-{'x' * 2_048}"})
+        return ToolOutput.success({"echo": f"{parsed.value}-{'x' * 2_048}"})
 
     return ToolDefinition(
         name="echo",

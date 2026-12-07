@@ -29,7 +29,7 @@ def successful_tool(trace: ToolTrace, *, name: str = "echo") -> ToolDefinition:
         parsed = FakeToolArguments.model_validate(arguments)
         trace.entries.append(f"{name}:{parsed.value}")
         trace.contexts.append(context)
-        return ToolOutput(root={"echo": parsed.value})
+        return ToolOutput.success({"echo": parsed.value})
 
     return ToolDefinition(
         name=name,
@@ -57,7 +57,7 @@ def barrier_tool(
         if release is not None:
             await release.wait()
         trace.entries.append(f"{name}:end")
-        return ToolOutput(root={"value": parsed.value})
+        return ToolOutput.success({"value": parsed.value})
 
     return ToolDefinition(
         name=name,
