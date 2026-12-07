@@ -137,16 +137,20 @@ storage:
   secret_access_key: minioadmin
   force_path_style: true
   auto_create_bucket: true
+  auto_public_read_policy: true
+  cors_allowed_origins:
+    - http://localhost:5173
+    - http://127.0.0.1:8000
   key_prefix: files
   presign_ttl_seconds: 900
-  upload_ttl_seconds: 7200
+  upload_ttl_seconds: 86400
   max_upload_bytes: 536870912
   multipart_threshold_bytes: 16777216
   multipart_part_size_bytes: 8388608
-  max_persist_bytes: 104857600
+  max_persist_bytes: 52428800
   max_attachments_per_message: 10
-  max_files_per_conversation: 100
+  max_files_per_conversation: 50
   max_staging_per_user: 50
   staging_ttl_seconds: 86400
   reaper_interval_seconds: 60
-  request_timeout_seconds: 60
+  request_timeout_seconds: 30

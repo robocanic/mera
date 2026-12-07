@@ -176,6 +176,32 @@ describe("Composer upload toggle, AppAgentLoop file card lifecycle, and AppMessa
     expect(failedHtml).toContain('data-file-state="failed"');
     expect(failedHtml).toContain("missing.pdf");
     expect(failedHtml).toContain("该文件不存在或已被删除");
+
+    // Deleted historical artifact should NOT remain stuck in "saving" spinner
+    const deletedArtifactHtml = await renderComponent(() =>
+      h(AppAgentLoop, {
+        turnId: "789",
+        requestMessageId: "456",
+        streaming: false,
+        items: [
+          {
+            kind: "tool",
+            key: "tool:call_persist_del",
+            toolCallId: "call_persist_del",
+            name: "persist_and_show_file",
+            argumentsText: '{"path":"outputs/removed.pdf"}',
+            result: JSON.stringify({ ok: true, data: { file_id: "999" } }),
+            status: "completed",
+            errorCode: null,
+            errorMessage: null,
+          },
+        ],
+        artifacts: [],
+      }),
+    );
+    expect(deletedArtifactHtml).toContain('data-file-state="failed"');
+    expect(deletedArtifactHtml).toContain("文件已删除或不可用");
+    expect(deletedArtifactHtml).not.toContain('data-file-state="saving"');
   });
 
   it("renders user attachments and muted deleted-attachment notice when content is blank", async () => {

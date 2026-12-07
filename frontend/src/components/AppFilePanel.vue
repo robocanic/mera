@@ -80,7 +80,7 @@ function handleBack(): void {
 <template>
   <div class="file-panel" data-testid="file-panel">
     <AppFilePreview
-      v-if="props.selectedFile !== null"
+      v-if="props.selectedFile !== null && !modalOpen"
       :file="props.selectedFile"
       @back="handleBack"
       @close="emit('close')"
@@ -88,7 +88,11 @@ function handleBack(): void {
       @delete="requestDelete"
     />
 
-    <section v-else class="file-inspector-shell" aria-label="对话文件列表">
+    <section
+      v-else-if="props.selectedFile === null"
+      class="file-inspector-shell"
+      aria-label="对话文件列表"
+    >
       <header class="file-inspector-shell__header">
         <h3>文件与产物</h3>
         <button

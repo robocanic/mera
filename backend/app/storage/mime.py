@@ -142,7 +142,9 @@ def _normalize_declared_mime(declared: str | None) -> str | None:
 def _sniff_magic_mime(head_bytes: bytes, suffix: str) -> str | None:
     if not head_bytes:
         return None
-    sample = head_bytes[:4096]
+    sample = head_bytes[:8192]
+    if sample.startswith(b"\xef\xbb\xbf"):
+        sample = sample[3:]
     # Active web markup sniffing takes highest priority to defeat disguised uploads.
     if _SVG_SNIFF_RE.search(sample):
         return "image/svg+xml"

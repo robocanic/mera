@@ -17,12 +17,7 @@ import {
 } from "@lucide/vue";
 import type { XSender as XSenderComponent } from "vue-element-plus-x";
 
-import {
-  type DirectPutTransport,
-  type FilesApi,
-  apiClient,
-  uploadFileDirect,
-} from "@/api";
+import { apiClient, uploadFileDirect } from "@/api";
 import { isSilentError, resolveUserError } from "@/errors";
 import type { EntityId, FileSummary } from "@/types";
 
@@ -35,7 +30,7 @@ type UploadChip = {
   file: File;
   filename: string;
   sizeBytes: number;
-  status: "uploading" | "ready" | "failed";
+  status: "uploading" | "ready" | "submitting" | "failed";
   progress: number;
   fileId: EntityId | null;
   summary: FileSummary | null;
@@ -51,8 +46,6 @@ const props = withDefaults(
     storageEnabled?: boolean;
     maxUploadBytes?: number;
     maxAttachments?: number;
-    uploadClient?: FilesApi;
-    uploadTransport?: DirectPutTransport;
     onSend: (
       content: string,
       fileIds?: readonly EntityId[],
@@ -63,8 +56,6 @@ const props = withDefaults(
     storageEnabled: false,
     maxUploadBytes: 536_870_912,
     maxAttachments: 10,
-    uploadClient: () => apiClient,
-    uploadTransport: undefined,
   },
 );
 
@@ -224,8 +215,7 @@ async function startChipUpload(localId: string): Promise<void> {
   }));
 
   try {
-    const summary = await uploadFileDirect(target.file, props.uploadClient, {
-      transport: props.uploadTransport,
+    const summary = await uploadFileDirect(target.file, apiClient, {
       signal: controller.signal,
       onFileIdAssigned: (fileId) => {
         updateChip(localId, (chip) => ({ ...chip, fileId }));
@@ -275,7 +265,7 @@ function removeChip(localId: string): void {
   }
   chips.value = chips.value.filter((chip) => chip.localId !== localId);
   if (target?.status === "ready" && target.summary !== null) {
-    void props.uploadClient.deleteFile(target.summary.id).catch(() => undefined);
+    void apiClient.deleteFile(target.summary.id).catch(() => undefined);
   }
 }
 
@@ -286,7 +276,7 @@ function cancelPendingUploads(): void {
   abortControllers.clear();
   for (const chip of chips.value) {
     if (chip.status === "ready" && chip.summary !== null) {
-      void props.uploadClient.deleteFile(chip.summary.id).catch(() => undefined);
+      void apiClient.deleteFile(chip.summary.id).catch(() => undefined);
     }
   }
   chips.value = [];
@@ -304,6 +294,11 @@ async function submit(): Promise<void> {
     return;
   }
   const fileIds = readyFileIds.value;
+  if (fileIds.length > 0) {
+    chips.value = chips.value.map((chip) =>
+      chip.status === "ready" ? { ...chip, status: "submitting" } : chip,
+    );
+  }
   const result = await submitComposerDraft(
     draft.value,
     props.maxLength,
@@ -317,6 +312,10 @@ async function submit(): Promise<void> {
     sender.value?.clear();
     draft.value = "";
     chips.value = [];
+  } else if (fileIds.length > 0) {
+    chips.value = chips.value.map((chip) =>
+      chip.status === "submitting" ? { ...chip, status: "ready" } : chip,
+    );
   }
 }
 

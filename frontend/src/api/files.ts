@@ -71,12 +71,25 @@ export type DirectUploadOptions = Readonly<{
   onFileIdAssigned?: (fileId: EntityId) => void;
   maxConcurrency?: number;
   maxRetriesPerPart?: number;
+  retryDelayMs?: number;
   refreshMarginMs?: number;
   nowMs?: () => number;
 }>;
 
+export type FilePreviewFetchOptions = Readonly<{
+  maxBytes?: number;
+  fileSizeBytes?: number;
+  signal?: AbortSignal;
+}>;
+
+export type FilePreviewTextResult = Readonly<{
+  text: string;
+  truncated: boolean;
+}>;
+
 const DEFAULT_MAX_CONCURRENCY = 3;
 const DEFAULT_MAX_RETRIES_PER_PART = 2;
+const DEFAULT_RETRY_DELAY_MS = 150;
 const DEFAULT_REFRESH_MARGIN_MS = 60_000;
 const PRESIGN_BATCH_SIZE = 100;
 
@@ -163,6 +176,57 @@ export function buildFileContentUrl(
 ): string {
   const base = `${API_BASE_PATH}/files/${encodeEntityId(fileId)}/content`;
   return disposition === "attachment" ? `${base}?disposition=attachment` : base;
+}
+
+export async function fetchFilePreviewText(
+  fileId: EntityId,
+  options: FilePreviewFetchOptions = {},
+): Promise<FilePreviewTextResult> {
+  const maxBytes = options.maxBytes ?? 1_048_576;
+  const shouldTruncate =
+    options.fileSizeBytes !== undefined && options.fileSizeBytes > maxBytes;
+  const headers: Record<string, string> = {};
+  if (shouldTruncate) {
+    headers.Range = `bytes=0-${maxBytes - 1}`;
+  }
+  const response = await fetch(buildFileContentUrl(fileId, "inline"), {
+    method: "GET",
+    credentials: "same-origin",
+    headers,
+    signal: options.signal,
+  });
+  if (!response.ok && response.status !== 206) {
+    throw new ApiError(
+      response.status,
+      response.status === 404 ? "file_not_found" : "unexpected_http_error",
+      `Failed to load file preview (${response.status}).`,
+      null,
+    );
+  }
+  return {
+    text: await response.text(),
+    truncated: shouldTruncate,
+  };
+}
+
+export async function fetchFilePreviewBuffer(
+  fileId: EntityId,
+  options: Readonly<{ signal?: AbortSignal }> = {},
+): Promise<ArrayBuffer> {
+  const response = await fetch(buildFileContentUrl(fileId, "inline"), {
+    method: "GET",
+    credentials: "same-origin",
+    signal: options.signal,
+  });
+  if (!response.ok && response.status !== 206) {
+    throw new ApiError(
+      response.status,
+      response.status === 404 ? "file_not_found" : "unexpected_http_error",
+      `Failed to load file preview (${response.status}).`,
+      null,
+    );
+  }
+  return await response.arrayBuffer();
 }
 
 export class BrowserDirectPutTransport implements DirectPutTransport {
@@ -264,6 +328,10 @@ export async function uploadFileDirect(
     0,
     options.maxRetriesPerPart ?? DEFAULT_MAX_RETRIES_PER_PART,
   );
+  const retryDelayMs = Math.max(
+    0,
+    options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS,
+  );
   const refreshMarginMs =
     options.refreshMarginMs ?? DEFAULT_REFRESH_MARGIN_MS;
   const nowMs = options.nowMs ?? (() => Date.now());
@@ -324,11 +392,18 @@ export async function uploadFileDirect(
     }
 
     // Multipart upload using File.slice (zero full-file ArrayBuffer in RAM)
-    const partUrls = new Map<number, string>();
+    const partUrls = new Map<number, { url: string; expiresAtMs: number }>();
+    const initialExpiresAtMs = Date.parse(init.expires_at);
     for (const part of init.parts) {
-      partUrls.set(part.part_number, part.upload_url);
+      partUrls.set(part.part_number, {
+        url: part.upload_url,
+        expiresAtMs: initialExpiresAtMs,
+      });
     }
-    let urlsExpiresAtMs = Date.parse(init.expires_at);
+    const pendingParts = new Set<number>();
+    for (let partNo = 1; partNo <= init.part_count; partNo += 1) {
+      pendingParts.add(partNo);
+    }
     const partLoaded = new Map<number, number>();
     const completedParts: FileUploadCompletePart[] = [];
     let nextPartToAssign = 1;
@@ -342,33 +417,37 @@ export async function uploadFileDirect(
       reportProgress(sum, file.size);
     };
 
+    const isPartEntryValid = (
+      entry: { url: string; expiresAtMs: number } | undefined,
+    ): entry is { url: string; expiresAtMs: number } =>
+      entry !== undefined &&
+      (!Number.isFinite(entry.expiresAtMs) ||
+        nowMs() < entry.expiresAtMs - refreshMarginMs);
+
     const ensurePartUrl = async (partNumber: number): Promise<string> => {
-      const existing = partUrls.get(partNumber);
-      const needsRefresh =
-        existing === undefined ||
-        (Number.isFinite(urlsExpiresAtMs) &&
-          nowMs() >= urlsExpiresAtMs - refreshMarginMs);
-      if (!needsRefresh) {
-        return existing;
-      }
-      if (inFlightRefresh === null) {
-        const batch: number[] = [];
-        for (
-          let candidate = partNumber;
-          candidate <= init.part_count && batch.length < PRESIGN_BATCH_SIZE;
-          candidate += 1
-        ) {
-          if (
-            !partUrls.has(candidate) ||
-            (Number.isFinite(urlsExpiresAtMs) &&
-              nowMs() >= urlsExpiresAtMs - refreshMarginMs)
-          ) {
+      while (true) {
+        const cached = partUrls.get(partNumber);
+        if (isPartEntryValid(cached)) {
+          return cached.url;
+        }
+        if (inFlightRefresh !== null) {
+          await inFlightRefresh;
+          continue;
+        }
+        const batch: number[] = [partNumber];
+        const sortedPending = [...pendingParts].sort((a, b) => a - b);
+        for (const candidate of sortedPending) {
+          if (batch.length >= PRESIGN_BATCH_SIZE) {
+            break;
+          }
+          if (candidate === partNumber) {
+            continue;
+          }
+          if (!isPartEntryValid(partUrls.get(candidate))) {
             batch.push(candidate);
           }
         }
-        if (batch.length === 0) {
-          batch.push(partNumber);
-        }
+        batch.sort((a, b) => a - b);
         inFlightRefresh = client
           .presignUploadParts(
             init.file_id,
@@ -376,18 +455,22 @@ export async function uploadFileDirect(
             internalAbort.signal,
           )
           .then((refreshed) => {
+            const refreshedExpiresAtMs = Date.parse(refreshed.expires_at);
             for (const target of refreshed.parts) {
-              partUrls.set(target.part_number, target.upload_url);
+              partUrls.set(target.part_number, {
+                url: target.upload_url,
+                expiresAtMs: refreshedExpiresAtMs,
+              });
             }
-            urlsExpiresAtMs = Date.parse(refreshed.expires_at);
           })
           .finally(() => {
             inFlightRefresh = null;
           });
-      }
-      await inFlightRefresh;
-      const resolved = partUrls.get(partNumber);
-      if (resolved === undefined) {
+        await inFlightRefresh;
+        const resolved = partUrls.get(partNumber);
+        if (resolved !== undefined) {
+          return resolved.url;
+        }
         throw new ApiError(
           0,
           "file_upload_incomplete",
@@ -395,7 +478,27 @@ export async function uploadFileDirect(
           null,
         );
       }
-      return resolved;
+    };
+
+    const sleepWithAbort = (ms: number): Promise<void> => {
+      if (ms <= 0) {
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve, reject) => {
+        if (internalAbort.signal.aborted) {
+          reject(new ApiError(0, "request_aborted", "Upload aborted.", null));
+          return;
+        }
+        const timer = setTimeout(() => {
+          internalAbort.signal.removeEventListener("abort", onAbort);
+          resolve();
+        }, ms);
+        const onAbort = (): void => {
+          clearTimeout(timer);
+          reject(new ApiError(0, "request_aborted", "Upload aborted.", null));
+        };
+        internalAbort.signal.addEventListener("abort", onAbort, { once: true });
+      });
     };
 
     const uploadPartWithRetry = async (partNumber: number): Promise<void> => {
@@ -430,6 +533,7 @@ export async function uploadFileDirect(
             );
           }
           partLoaded.set(partNumber, slice.size);
+          pendingParts.delete(partNumber);
           recomputeMultipartProgress();
           completedParts.push({ part_number: partNumber, etag: result.etag });
           return;
@@ -447,6 +551,7 @@ export async function uploadFileDirect(
           attempt += 1;
           partLoaded.set(partNumber, 0);
           recomputeMultipartProgress();
+          await sleepWithAbort(Math.min(3_000, retryDelayMs * 2 ** (attempt - 1)));
         }
       }
     };

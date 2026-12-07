@@ -424,14 +424,22 @@ class FileService:
 
         # Authoritative size check (defeats malicious client tampering on presigned PUT)
         if head.size_bytes > self._settings.max_upload_bytes:
-            with contextlib.suppress(Exception):
+            deleted_remote = False
+            try:
                 await self._storage.delete_object(record.object_key)
+                deleted_remote = True
+            except Exception as exc:
+                _LOGGER.warning(
+                    "Failed to delete oversized object for file_id=%s (%s)",
+                    file_id,
+                    type(exc).__name__,
+                )
             async with session_scope(self._session_factory) as session:
                 await FileRepository(session).soft_delete_by_id(
                     user_id=user_id,
                     file_id=file_id,
                     now=now,
-                    object_deleted_at=now,
+                    object_deleted_at=now if deleted_remote else None,
                 )
             raise file_too_large(self._settings.max_upload_bytes)
 
@@ -456,6 +464,7 @@ class FileService:
         )
         staging_expires_at = now + timedelta(seconds=self._settings.staging_ttl_seconds)
 
+        existing_after_miss: FileRecord | None = None
         async with session_scope(self._session_factory) as session:
             updated = await FileRepository(session).mark_upload_staging(
                 user_id=user_id,
@@ -467,12 +476,18 @@ class FileService:
                 now=now,
             )
             if updated is None:
-                existing = await FileRepository(session).get_normal_for_user(user_id, file_id)
-                if existing is not None and existing.binding_status is FileBindingStatus.STAGING:
-                    return existing
+                existing_after_miss = await FileRepository(session).get_normal_for_user(
+                    user_id, file_id
+                )
+                if existing_after_miss is not None and existing_after_miss.binding_status in {
+                    FileBindingStatus.STAGING,
+                    FileBindingStatus.BOUND,
+                }:
+                    return existing_after_miss
         if updated is None:
-            with contextlib.suppress(Exception):
-                await self._storage.delete_object(record.object_key)
+            if existing_after_miss is None:
+                with contextlib.suppress(Exception):
+                    await self._storage.delete_object(record.object_key)
             raise file_not_found()
         return updated
 

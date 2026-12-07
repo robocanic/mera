@@ -169,7 +169,9 @@ watch(
     const nextId = typeof next === "string" ? next : null;
     const previousId = typeof previous === "string" ? previous : null;
     if (nextId !== null && nextId !== previousId) {
-      composerRef.value?.cancelPendingUploads();
+      if (nextId !== workspace.current.value?.id) {
+        composerRef.value?.cancelPendingUploads();
+      }
       void workspace.openConversation(nextId);
     } else if (nextId === null && previousId !== null) {
       composerRef.value?.cancelPendingUploads();

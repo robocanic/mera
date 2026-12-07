@@ -192,6 +192,7 @@ describe("Phase 2.1 strict parsers, direct/multipart uploader, and file store", 
       transport,
       maxConcurrency: 3,
       maxRetriesPerPart: 2,
+      retryDelayMs: 0,
     });
 
     expect(result.id).toBe("501");

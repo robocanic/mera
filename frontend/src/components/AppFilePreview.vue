@@ -10,7 +10,12 @@ import {
   X,
 } from "@lucide/vue";
 
-import { buildFileContentUrl } from "@/api";
+import {
+  buildFileContentUrl,
+  fetchFilePreviewBuffer,
+  fetchFilePreviewText,
+} from "@/api";
+import { resolveUserError } from "@/errors";
 import type { FileSummary } from "@/types";
 
 import BinaryFallbackCard from "./preview/BinaryFallbackCard.vue";
@@ -30,11 +35,9 @@ const props = withDefaults(
   defineProps<{
     file: FileSummary;
     inModal?: boolean;
-    fetcher?: typeof fetch;
   }>(),
   {
     inModal: false,
-    fetcher: undefined,
   },
 );
 
@@ -100,49 +103,30 @@ async function loadContent(file: FileSummary, previewKind: PreviewKind): Promise
     return;
   }
 
-  const fetchImpl = props.fetcher ?? (typeof fetch === "function" ? fetch : null);
-  if (fetchImpl === null) {
-    loading.value = false;
-    return;
-  }
-
   const controller = new AbortController();
   activeController = controller;
   loading.value = true;
 
   try {
-    const isTruncatedText =
-      previewKind !== "xlsx" && file.size_bytes > MAX_TEXT_PREVIEW_BYTES;
-    const headers: Record<string, string> = {};
-    if (isTruncatedText) {
-      headers.Range = `bytes=0-${MAX_TEXT_PREVIEW_BYTES - 1}`;
-    }
-    const response = await fetchImpl(buildFileContentUrl(file.id, "inline"), {
-      method: "GET",
-      credentials: "same-origin",
-      headers,
-      signal: controller.signal,
-    });
-    if (gen !== loadGeneration) {
-      return;
-    }
-    if (!response.ok && response.status !== 206) {
-      fetchError.value = "无法加载文件预览内容，请稍后重试或直接下载。";
-      return;
-    }
     if (previewKind === "xlsx") {
-      const buffer = await response.arrayBuffer();
+      const buffer = await fetchFilePreviewBuffer(file.id, {
+        signal: controller.signal,
+      });
       if (gen !== loadGeneration) {
         return;
       }
       binaryBuffer.value = buffer;
     } else {
-      const rawText = await response.text();
+      const result = await fetchFilePreviewText(file.id, {
+        maxBytes: MAX_TEXT_PREVIEW_BYTES,
+        fileSizeBytes: file.size_bytes,
+        signal: controller.signal,
+      });
       if (gen !== loadGeneration) {
         return;
       }
-      textContent.value = rawText;
-      textTruncated.value = isTruncatedText;
+      textContent.value = result.text;
+      textTruncated.value = result.truncated;
     }
   } catch (error: unknown) {
     if (controller.signal.aborted || gen !== loadGeneration) {
@@ -151,7 +135,7 @@ async function loadContent(file: FileSummary, previewKind: PreviewKind): Promise
     if (error instanceof DOMException && error.name === "AbortError") {
       return;
     }
-    fetchError.value = "加载文件预览失败，请检查网络或直接下载。";
+    fetchError.value = resolveUserError(error, "file_preview").message;
   } finally {
     if (activeController === controller) {
       activeController = null;
@@ -306,12 +290,15 @@ onBeforeUnmount(() => {
         v-else-if="kind === 'html'"
         :html-text="textContent"
         :filename="props.file.filename"
+        :truncated="textTruncated"
+        :download-url="downloadUrl"
       />
       <TablePreview
         v-else-if="kind === 'csv'"
         :file="props.file"
         mode="csv"
         :text="textContent"
+        :truncated-bytes="textTruncated"
         :download-url="downloadUrl"
       />
       <BinaryFallbackCard

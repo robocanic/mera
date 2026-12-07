@@ -63,6 +63,16 @@ test("direct-to-S3 upload, persist_and_show_file SSE card transition, sandboxed 
     ["501", UPLOADED_CSV],
   ]);
   const directPutUrls: string[] = [];
+  const deletedFileIds: string[] = [];
+
+  await page.route("**/api/v1/files/501", async (route) => {
+    if (route.request().method() === "DELETE") {
+      deletedFileIds.push("501");
+      await route.fulfill({ status: 204, body: "" });
+      return;
+    }
+    await route.continue();
+  });
 
   await page.route("**/api/v1/bootstrap", (route) =>
     route.fulfill({
@@ -333,6 +343,7 @@ test("direct-to-S3 upload, persist_and_show_file SSE card transition, sandboxed 
   // Submit file-only turn
   await page.getByTestId("composer-send").click();
   await expect(page).toHaveURL(/\/c\/123$/u);
+  expect(deletedFileIds).toEqual([]);
 
   // Ready HTML artifact card rendered from SSE agent.file.created
   const artifactCard = page

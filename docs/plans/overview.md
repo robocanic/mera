@@ -142,7 +142,7 @@ Phase 1.2 不提供通用浏览器、JavaScript 执行、认证请求、任意�
 
 #### Phase 2.1：OSS 对象存储、浏览器直传文件与产物持久化
 
-> 状态：已规划（2026-12-07，v1.3 支持浏览器直传 S3/OSS 与大视频分片上传；SPEC、Spike、contracts 与 P01–P07 已冻结，待进入实现）
+> 状态：已完成（2026-12-07，v1.3 P01–P07 全部实施与整分支 Review 修复完成，全仓后端 479 tests、前端 188 tests、构建与 Playwright E2E 全部通过）
 >
 > SPEC：[Phase 2.1 SPEC](../specs/phase2.1/SPEC.md)
 >

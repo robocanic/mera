@@ -66,9 +66,9 @@ from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-_SYSTEM_PROMPT = (
-    "You are a helpful assistant, name is 麦芽(mera).\n\n"
-    "You have access to an isolated per-conversation execution sandbox rooted at "
+_BASE_SYSTEM_PROMPT = "You are a helpful assistant, name is 麦芽(mera)."
+_SANDBOX_SYSTEM_PROMPT_ADDENDUM = (
+    "\n\nYou have access to an isolated per-conversation execution sandbox rooted at "
     "/workspace via the bash, read_file, write_file, edit_file, glob, and grep tools. "
     "Use write_file/edit_file for creating and editing files, read_file/glob/grep for "
     "inspecting files, and bash for running scripts or generating deliverables (code, "
@@ -363,11 +363,11 @@ def create_app(
         sandbox_service=sandbox_service,
         file_service=file_service,
     )
-    system_prompt = (
-        f"{_SYSTEM_PROMPT}{_FILE_SYSTEM_PROMPT_ADDENDUM}"
-        if file_service is not None and sandbox_service is not None
-        else _SYSTEM_PROMPT
-    )
+    system_prompt = _BASE_SYSTEM_PROMPT
+    if sandbox_service is not None:
+        system_prompt = f"{system_prompt}{_SANDBOX_SYSTEM_PROMPT_ADDENDUM}"
+        if file_service is not None:
+            system_prompt = f"{system_prompt}{_FILE_SYSTEM_PROMPT_ADDENDUM}"
     provider_config = _provider_config(resolved_settings)
     persistence = RepositoryMessagePersistence(
         session_factory,
@@ -445,12 +445,12 @@ def create_app(
             else False
         ),
         storage_public_read=(
-            resolved_settings.storage.auto_create_bucket
+            resolved_settings.storage.auto_public_read_policy
             if file_service is not None
             else False
         ),
         storage_cors_allowed_origins=(
-            (str(resolved_settings.application.base_url).rstrip("/"),)
+            resolved_settings.storage.cors_allowed_origins
             if file_service is not None
             else ()
         ),

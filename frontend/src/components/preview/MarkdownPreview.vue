@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, ref } from "vue";
 import { Check, Code2, Copy, Eye } from "@lucide/vue";
 
 import AppMarkdown from "@/components/AppMarkdown.vue";
@@ -14,6 +14,7 @@ const props = defineProps<{
 
 const showSource = ref(false);
 const copied = ref(false);
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
 async function copyText(): Promise<void> {
   if (typeof navigator === "undefined" || !navigator.clipboard) {
@@ -23,13 +24,24 @@ async function copyText(): Promise<void> {
   try {
     await navigator.clipboard.writeText(props.text);
     copied.value = true;
-    setTimeout(() => {
+    if (copyResetTimer !== null) {
+      clearTimeout(copyResetTimer);
+    }
+    copyResetTimer = setTimeout(() => {
       copied.value = false;
+      copyResetTimer = null;
     }, 1500);
   } catch (error: unknown) {
     notifyError(error, "copy");
   }
 }
+
+onBeforeUnmount(() => {
+  if (copyResetTimer !== null) {
+    clearTimeout(copyResetTimer);
+    copyResetTimer = null;
+  }
+});
 </script>
 
 <template>

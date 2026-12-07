@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { Check, Copy } from "@lucide/vue";
 
 import { notifyError } from "@/errors";
@@ -15,6 +15,7 @@ const props = defineProps<{
 }>();
 
 const copied = ref(false);
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
 const displayText = computed(() => {
   if (!isJsonFile(props.mimeType, props.filename) || props.truncated) {
@@ -35,13 +36,24 @@ async function copyText(): Promise<void> {
   try {
     await navigator.clipboard.writeText(displayText.value);
     copied.value = true;
-    setTimeout(() => {
+    if (copyResetTimer !== null) {
+      clearTimeout(copyResetTimer);
+    }
+    copyResetTimer = setTimeout(() => {
       copied.value = false;
+      copyResetTimer = null;
     }, 1500);
   } catch (error: unknown) {
     notifyError(error, "copy");
   }
 }
+
+onBeforeUnmount(() => {
+  if (copyResetTimer !== null) {
+    clearTimeout(copyResetTimer);
+    copyResetTimer = null;
+  }
+});
 </script>
 
 <template>

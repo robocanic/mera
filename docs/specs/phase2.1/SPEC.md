@@ -1,6 +1,6 @@
 # 麦芽（Mera） Phase 2.1：OSS 对象存储、浏览器直传文件与产物持久化工程规范
 
-> 状态：Approved（2026-12-07，v1.3 升级为浏览器直传 S3/OSS：小文件 Presigned PUT + 大视频 Multipart 分片直传）
+> 状态：Completed（2026-12-07，v1.3 P01–P07 全部实施完成，全仓自动化门禁、Playwright E2E 与整分支 Review 修复全部通过）
 > 规范版本：1.3
 > 适用阶段：Phase 2.1 — 对象存储接入、浏览器直传（含大视频分片）、沙箱文件持久化与通用文件/产物展示预览
 > 分支：`feature/phase2.1`

@@ -370,10 +370,16 @@ class S3ObjectStorageProvider:
                         Range=f"bytes=0-{max_bytes - 1}",
                     )
                     body = cast(_AsyncS3Body, response["Body"])
+                    chunks = bytearray()
                     try:
-                        raw = await body.read(max_bytes)
+                        while len(chunks) < max_bytes:
+                            chunk = await body.read(max_bytes - len(chunks))
+                            if not chunk:
+                                break
+                            chunks.extend(chunk)
                     finally:
                         body.close()
+                    raw = bytes(chunks)
         except ClientError as exc:
             code, status_code = _extract_client_error_code(exc)
             # Empty 0-byte objects return InvalidRange on bytes=0-N requests.
@@ -436,6 +442,9 @@ class S3ObjectStorageProvider:
             await stack.aclose()
             _LOGGER.warning("S3 open_object_stream failed (%s)", type(exc).__name__)
             raise map_botocore_error(exc) from exc
+        except BaseException:
+            await stack.aclose()
+            raise
 
         resp_map = cast(Mapping[str, object], response)
         body = cast(_AsyncS3Body, resp_map["Body"])

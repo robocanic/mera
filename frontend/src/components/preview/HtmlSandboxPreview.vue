@@ -1,16 +1,25 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, ref } from "vue";
 import { Check, Code2, Copy, Eye } from "@lucide/vue";
 
 import { notifyError } from "@/errors";
 
-const props = defineProps<{
-  htmlText: string;
-  filename: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    htmlText: string;
+    filename: string;
+    truncated?: boolean;
+    downloadUrl?: string;
+  }>(),
+  {
+    truncated: false,
+    downloadUrl: "",
+  },
+);
 
 const showSource = ref(false);
 const copied = ref(false);
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
 async function copySource(): Promise<void> {
   if (typeof navigator === "undefined" || !navigator.clipboard) {
@@ -20,13 +29,24 @@ async function copySource(): Promise<void> {
   try {
     await navigator.clipboard.writeText(props.htmlText);
     copied.value = true;
-    setTimeout(() => {
+    if (copyResetTimer !== null) {
+      clearTimeout(copyResetTimer);
+    }
+    copyResetTimer = setTimeout(() => {
       copied.value = false;
+      copyResetTimer = null;
     }, 1500);
   } catch (error: unknown) {
     notifyError(error, "copy");
   }
 }
+
+onBeforeUnmount(() => {
+  if (copyResetTimer !== null) {
+    clearTimeout(copyResetTimer);
+    copyResetTimer = null;
+  }
+});
 </script>
 
 <template>
@@ -52,6 +72,17 @@ async function copySource(): Promise<void> {
         <Copy v-else :size="14" :stroke-width="1.8" aria-hidden="true" />
         <span>{{ copied ? "已复制" : "复制源码" }}</span>
       </button>
+    </div>
+
+    <div v-if="props.truncated" class="preview-notice" role="status">
+      <span>HTML 文件超过 1 MB，已截断展示前 1 MB 内容。</span>
+      <a
+        v-if="props.downloadUrl"
+        :href="props.downloadUrl"
+        :download="props.filename"
+      >
+        下载完整文件
+      </a>
     </div>
 
     <pre v-if="showSource" class="preview-code__pre"><code>{{ props.htmlText }}</code></pre>

@@ -192,7 +192,12 @@ const segments = computed<readonly AgentLoopSegment[]>(() => {
             filename: parsePersistTargetFilename(item.argumentsText),
             errorMessage: resolveCodeError(code, "tool_execution").message,
           });
-        } else {
+        } else if (
+          props.streaming &&
+          (item.status === "pending" ||
+            item.status === "started" ||
+            envelope === null)
+        ) {
           result.push({
             kind: "file-card",
             key: `file-card:${item.toolCallId}`,
@@ -200,6 +205,15 @@ const segments = computed<readonly AgentLoopSegment[]>(() => {
             file: null,
             filename: parsePersistTargetFilename(item.argumentsText),
             errorMessage: null,
+          });
+        } else {
+          result.push({
+            kind: "file-card",
+            key: `file-card:${item.toolCallId}`,
+            state: "failed",
+            file: null,
+            filename: parsePersistTargetFilename(item.argumentsText),
+            errorMessage: "文件已删除或不可用",
           });
         }
         continue;

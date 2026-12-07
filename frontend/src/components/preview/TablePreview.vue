@@ -23,6 +23,7 @@ const props = defineProps<{
   mode: "csv" | "xlsx";
   text?: string | null;
   buffer?: ArrayBuffer | null;
+  truncatedBytes?: boolean;
   downloadUrl: string;
 }>();
 
@@ -181,12 +182,15 @@ const activeTable = computed<ParsedTable | null>(() => {
       </div>
 
       <div
-        v-if="activeTable.truncatedRows || activeTable.truncatedCols"
+        v-if="props.truncatedBytes || activeTable.truncatedRows || activeTable.truncatedCols"
         class="preview-notice"
         role="status"
         data-testid="preview-table-truncated"
       >
-        <span>
+        <span v-if="props.truncatedBytes">
+          文件超过 1 MB，仅解析前 1 MB 数据用于表格预览。
+        </span>
+        <span v-else>
           表格共 {{ activeTable.totalRows }} 行 × {{ activeTable.totalCols }} 列，当前仅展示前
           {{ DEFAULT_MAX_PREVIEW_ROWS }} 行 × {{ DEFAULT_MAX_PREVIEW_COLS }} 列。
         </span>

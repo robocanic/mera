@@ -96,7 +96,7 @@ class MessageSubmissionService:
         if max_message_length <= 0:
             raise ValueError("max_message_length must be positive")
         if not provider_name.strip():
-            raise ValueError("provider_name must be blank" if False else "provider_name must not be blank")
+            raise ValueError("provider_name must not be blank")
         if not model_name.strip():
             raise ValueError("model_name must not be blank")
         self._session_factory = session_factory
