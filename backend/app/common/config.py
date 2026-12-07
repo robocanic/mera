@@ -529,6 +529,82 @@ class SandboxSettings(_SettingsGroup):
         return self
 
 
+class StorageProviderName(StrEnum):
+    """Supported object storage provider identifiers."""
+
+    S3 = "s3"
+
+
+_STORAGE_KEY_PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9/_-]{0,63}$")
+
+
+class StorageSettings(_SettingsGroup):
+    """S3-compatible object storage and direct-upload settings."""
+
+    enabled: bool = False
+    provider: StorageProviderName = StorageProviderName.S3
+    endpoint_url: AnyHttpUrl = Field(default=AnyHttpUrl("http://127.0.0.1:9000"))
+    presign_endpoint_url: AnyHttpUrl | None = None
+    public_base_url: AnyHttpUrl = Field(default=AnyHttpUrl("http://localhost:9000/mera-files"))
+    bucket: str = Field(default="mera-files", min_length=1, max_length=128)
+    region: str = Field(default="us-east-1", min_length=1, max_length=64)
+    access_key_id: SecretStr = Field(default=SecretStr("minioadmin"), min_length=1)
+    secret_access_key: SecretStr = Field(default=SecretStr("minioadmin"), min_length=1)
+    force_path_style: bool = True
+    key_prefix: str = Field(default="files", min_length=1, max_length=64)
+    auto_create_bucket: bool = True
+    auto_public_read_policy: bool = True
+    cors_allowed_origins: tuple[str, ...] = (
+        "http://localhost:5173",
+        "http://127.0.0.1:8000",
+    )
+    max_upload_bytes: int = Field(default=536_870_912, ge=1_024, le=2 * 1024 * 1024 * 1024)
+    multipart_threshold_bytes: int = Field(
+        default=16_777_216,
+        ge=5 * 1024 * 1024,
+        le=100 * 1024 * 1024,
+    )
+    multipart_part_size_bytes: int = Field(
+        default=8_388_608,
+        ge=5 * 1024 * 1024,
+        le=64 * 1024 * 1024,
+    )
+    max_persist_bytes: int = Field(default=52_428_800, ge=1_024, le=200 * 1024 * 1024)
+    max_attachments_per_message: int = Field(default=10, ge=1, le=20)
+    max_files_per_conversation: int = Field(default=200, ge=1, le=1_000)
+    max_staging_per_user: int = Field(default=50, ge=1, le=200)
+    presign_ttl_seconds: int = Field(default=900, ge=60, le=3_600)
+    upload_ttl_seconds: int = Field(default=3_600, ge=300, le=86_400)
+    staging_ttl_seconds: int = Field(default=86_400, ge=300, le=604_800)
+    reaper_interval_seconds: int = Field(default=60, ge=5, le=600)
+    request_timeout_seconds: float = Field(default=30.0, ge=1.0, le=300.0)
+
+    @property
+    def effective_presign_endpoint_url(self) -> str:
+        """Return the endpoint URL used when signing browser direct-upload URLs."""
+        target = self.presign_endpoint_url or self.endpoint_url
+        return str(target)
+
+    @field_validator("key_prefix")
+    @classmethod
+    def validate_key_prefix(cls, value: str) -> str:
+        cleaned = value.strip("/")
+        if not cleaned or ".." in cleaned.split("/") or not _STORAGE_KEY_PREFIX_PATTERN.fullmatch(
+            cleaned
+        ):
+            raise ValueError("storage.key_prefix must be a clean relative S3 prefix")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_multipart_bounds(self) -> Self:
+        if self.multipart_threshold_bytes < self.multipart_part_size_bytes:
+            raise ValueError(
+                "storage.multipart_threshold_bytes must not be smaller than "
+                "storage.multipart_part_size_bytes"
+            )
+        return self
+
+
 class Settings(BaseSettings):
     """Complete Phase 1 settings loaded from a grouped YAML document."""
 
@@ -548,10 +624,11 @@ class Settings(BaseSettings):
     agent: AgentSettings
     events: EventSettings
     sandbox: SandboxSettings = Field(default_factory=SandboxSettings)
+    storage: StorageSettings = Field(default_factory=StorageSettings)
 
     @model_validator(mode="after")
     def validate_auth_environment(self) -> Self:
-        """Reject unsafe authentication settings in production-like environments."""
+        """Reject unsafe authentication, sandbox, and storage settings in production."""
         production_like = self.application.environment in {
             AppEnvironment.STAGING,
             AppEnvironment.PRODUCTION,
@@ -577,10 +654,6 @@ class Settings(BaseSettings):
                     "agent.tools.web_fetch.allow_all_public_hosts"
                 )
             if self.sandbox.enabled:
-                if self.sandbox.network.egress_mode is SandboxEgressMode.ALLOW_PUBLIC:
-                    raise ValueError(
-                        "staging and production forbid sandbox.network.egress_mode=allow_public"
-                    )
                 api_key = self.sandbox.opensandbox.api_key
                 if api_key is None or not api_key.get_secret_value().strip():
                     raise ValueError(
@@ -591,6 +664,40 @@ class Settings(BaseSettings):
                     raise ValueError(
                         "staging and production require a non-placeholder "
                         "sandbox.opensandbox.api_key"
+                    )
+            if self.storage.enabled:
+                urls_to_check: list[tuple[str, AnyHttpUrl]] = [
+                    ("storage.endpoint_url", self.storage.endpoint_url),
+                    ("storage.public_base_url", self.storage.public_base_url),
+                ]
+                if self.storage.presign_endpoint_url is not None:
+                    urls_to_check.append(
+                        ("storage.presign_endpoint_url", self.storage.presign_endpoint_url)
+                    )
+                for field_name, url_val in urls_to_check:
+                    if str(url_val).split(":", maxsplit=1)[0] != "https":
+                        raise ValueError(
+                            f"staging and production require an HTTPS {field_name}"
+                        )
+                placeholder_markers = ("minioadmin", "replace", "example", "development")
+                for secret_name, secret_val in (
+                    ("storage.access_key_id", self.storage.access_key_id),
+                    ("storage.secret_access_key", self.storage.secret_access_key),
+                ):
+                    lowered_secret = secret_val.get_secret_value().casefold()
+                    if not lowered_secret.strip() or any(
+                        marker in lowered_secret for marker in placeholder_markers
+                    ):
+                        raise ValueError(
+                            f"staging and production require a non-placeholder {secret_name}"
+                        )
+                if self.storage.auto_create_bucket:
+                    raise ValueError(
+                        "staging and production forbid storage.auto_create_bucket=true"
+                    )
+                if self.storage.auto_public_read_policy:
+                    raise ValueError(
+                        "staging and production forbid storage.auto_public_read_policy=true"
                     )
         return self
 

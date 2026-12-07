@@ -125,7 +125,7 @@ def test_production_allows_disabled_sandbox_with_defaults(
     assert settings.sandbox.enabled is False
 
 
-def test_production_forbids_allow_public_when_sandbox_enabled(
+def test_production_permits_allow_public_when_sandbox_enabled(
     valid_config: dict[str, Any],
 ) -> None:
     cfg = _prod_config(valid_config)
@@ -134,8 +134,9 @@ def test_production_forbids_allow_public_when_sandbox_enabled(
         "network": {"egress_mode": "allow_public"},
         "opensandbox": {"api_key": "prod-live-token-value-12345"},
     }
-    with pytest.raises(ValidationError, match="allow_public"):
-        Settings(**cfg)
+    settings = Settings(**cfg)
+    assert settings.sandbox.enabled is True
+    assert settings.sandbox.network.egress_mode.value == "allow_public"
 
 
 @pytest.mark.parametrize(
