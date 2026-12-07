@@ -19,7 +19,7 @@ PREVIOUS_REVISION = "20260809_0002_phase15_auth"
 TURNS_REVISION = "20261205_0003_fix_phase1_turns"
 F8_REVISION = "20261205_0004_fix_phase1_f8_indexes"
 F10_REVISION = "20261205_0005_fix_phase1_f10_backend_hardening"
-HEAD_REVISION = "20261206_0006_phase20_sandboxes"
+HEAD_REVISION = "20261207_0007_phase21_files"
 
 
 def _alembic_config(database_url: str) -> Config:

@@ -14,6 +14,7 @@ from backend.app.agent import (
     TurnUsage,
 )
 from backend.app.db.base import RecordStatus, UserRole
+from backend.app.db.models.file import FileBindingStatus, FileKind
 from backend.app.sandbox.contracts import SandboxStatus
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, model_validator
 
@@ -211,3 +212,64 @@ class CreateSandboxSlot(DatabaseModel):
     workspace_root: str = Field(min_length=2, max_length=256)
     lease_owner: str = Field(min_length=1, max_length=128)
     creating_expires_at: datetime
+
+
+class FileCursor(DatabaseModel):
+    id: int = Field(gt=0)
+
+
+class FileRecord(DatabaseModel):
+    id: int = Field(gt=0)
+    user_id: int = Field(gt=0)
+    conversation_id: int | None = Field(default=None, gt=0)
+    turn_id: int | None = Field(default=None, gt=0)
+    message_id: int | None = Field(default=None, gt=0)
+    tool_call_id: str | None = Field(default=None, max_length=128)
+    kind: FileKind
+    binding_status: FileBindingStatus
+    filename: str = Field(min_length=1, max_length=255)
+    source_path: str | None = Field(default=None, max_length=1024)
+    mime_type: str = Field(min_length=1, max_length=255)
+    size_bytes: int = Field(ge=0)
+    etag: str | None = Field(default=None, max_length=128)
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    multipart_upload_id: str | None = Field(default=None, max_length=256)
+    storage_provider: str = Field(min_length=1, max_length=64)
+    storage_bucket: str = Field(min_length=1, max_length=128)
+    object_key: str = Field(min_length=1, max_length=512)
+    public_url: str = Field(min_length=1, max_length=1024)
+    uploading_expires_at: datetime | None = None
+    staging_expires_at: datetime | None = None
+    object_deleted_at: datetime | None = None
+    status: RecordStatus
+    created_at: datetime
+    updated_at: datetime
+
+
+class CreateUploadingFile(DatabaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    mime_type: str = Field(min_length=1, max_length=255)
+    size_bytes: int = Field(ge=0)
+    multipart_upload_id: str | None = Field(default=None, max_length=256)
+    storage_provider: str = Field(min_length=1, max_length=64)
+    storage_bucket: str = Field(min_length=1, max_length=128)
+    object_key: str = Field(min_length=1, max_length=512)
+    public_url: str = Field(min_length=1, max_length=1024)
+    uploading_expires_at: datetime
+
+
+class CreateArtifactFile(DatabaseModel):
+    conversation_id: int = Field(gt=0)
+    turn_id: int = Field(gt=0)
+    message_id: int | None = Field(default=None, gt=0)
+    tool_call_id: str = Field(min_length=1, max_length=128)
+    filename: str = Field(min_length=1, max_length=255)
+    source_path: str | None = Field(default=None, max_length=1024)
+    mime_type: str = Field(min_length=1, max_length=255)
+    size_bytes: int = Field(ge=0)
+    etag: str = Field(min_length=1, max_length=128)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    storage_provider: str = Field(min_length=1, max_length=64)
+    storage_bucket: str = Field(min_length=1, max_length=128)
+    object_key: str = Field(min_length=1, max_length=512)
+    public_url: str = Field(min_length=1, max_length=1024)
