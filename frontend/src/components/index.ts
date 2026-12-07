@@ -9,6 +9,8 @@ export { default as AppConversationItem } from "./AppConversationItem.vue";
 export { default as AppConversationSidebar } from "./AppConversationSidebar.vue";
 export { default as AppEmptyStage } from "./AppEmptyStage.vue";
 export { default as AppFileCard } from "./AppFileCard.vue";
+export { default as AppFilePanel } from "./AppFilePanel.vue";
+export { default as AppFilePreview } from "./AppFilePreview.vue";
 export { default as AppLoginForm } from "./AppLoginForm.vue";
 export { default as AppMarkdown } from "./AppMarkdown.vue";
 export { default as AppMessageBubble } from "./AppMessageBubble.vue";

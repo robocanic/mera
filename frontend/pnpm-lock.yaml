@@ -23,6 +23,9 @@ importers:
       pinia:
         specifier: 4.0.2
         version: 4.0.2(@vue/devtools-api@8.2.1)(typescript@5.9.3)(vue@3.5.40(typescript@5.9.3))
+      read-excel-file:
+        specifier: ^9.3.24
+        version: 9.3.24
       vue:
         specifier: 3.5.40
         version: 3.5.40(typescript@5.9.3)
@@ -35,55 +38,6 @@ importers:
       x-markdown-vue:
         specifier: 0.0.202
         version: 0.0.202(vue@3.5.40(typescript@5.9.3))
-    devDependencies:
-      '@playwright/test':
-        specifier: 1.62.0
-        version: 1.62.0
-      '@types/node':
-        specifier: 26.1.1
-        version: 26.1.1
-      '@vitejs/plugin-vue':
-        specifier: 6.0.8
-        version: 6.0.8(vite@8.1.5(@types/node@26.1.1)(yaml@2.9.0))(vue@3.5.40(typescript@5.9.3))
-      '@vue/tsconfig':
-        specifier: 0.8.1
-        version: 0.8.1(typescript@5.9.3)(vue@3.5.40(typescript@5.9.3))
-      typescript:
-        specifier: 5.9.3
-        version: 5.9.3
-      vite:
-        specifier: 8.1.5
-        version: 8.1.5(@types/node@26.1.1)(yaml@2.9.0)
-      vitest:
-        specifier: 4.1.10
-        version: 4.1.10(@types/node@26.1.1)(vite@8.1.5(@types/node@26.1.1)(yaml@2.9.0))
-      vue-tsc:
-        specifier: 3.3.8
-        version: 3.3.8(typescript@5.9.3)
-
-  frontend:
-    dependencies:
-      dompurify:
-        specifier: 3.4.12
-        version: 3.4.12
-      element-plus:
-        specifier: 2.14.3
-        version: 2.14.3(vue@3.5.40(typescript@5.9.3))
-      markdown-it:
-        specifier: 14.3.0
-        version: 14.3.0
-      pinia:
-        specifier: 4.0.2
-        version: 4.0.2(@vue/devtools-api@8.2.1)(typescript@5.9.3)(vue@3.5.40(typescript@5.9.3))
-      vue:
-        specifier: 3.5.40
-        version: 3.5.40(typescript@5.9.3)
-      vue-element-plus-x:
-        specifier: 2.0.3
-        version: 2.0.3(element-plus@2.14.3(vue@3.5.40(typescript@5.9.3)))(rolldown@1.1.5)(vue@3.5.40(typescript@5.9.3))
-      vue-router:
-        specifier: 5.2.0
-        version: 5.2.0(@vue/compiler-sfc@3.5.40)(pinia@4.0.2(@vue/devtools-api@8.2.1)(typescript@5.9.3)(vue@3.5.40(typescript@5.9.3)))(rolldown@1.1.5)(vite@8.1.5(@types/node@26.1.1)(yaml@2.9.0))(vue@3.5.40(typescript@5.9.3))
     devDependencies:
       '@playwright/test':
         specifier: 1.62.0
@@ -685,6 +639,9 @@ packages:
       picomatch:
         optional: true
 
+  fflate@0.8.3:
+    resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
+
   fsevents@2.3.2:
     resolution: {integrity: sha512-xiqMQR4xAeHTuB9uWm+fFRcIOgKBMiOBP+eXiyT7jsgVCq1bkVygt00oASowB7EdtpOHaaPgKt812P9ab+DDKA==}
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
@@ -698,6 +655,9 @@ packages:
   get-caller-file@2.0.5:
     resolution: {integrity: sha512-DyFP3BM/3YHTQOCUL/w0OZHR0lpKeGrxotcHWcqNEdnltqFwXVfhEBQ94eIo34AfQpo0rGki4cyIiftY06h2Fg==}
     engines: {node: 6.* || 8.* || >= 10.*}
+
+  graceful-fs@4.2.12:
+    resolution: {integrity: sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw==}
 
   hast-util-from-dom@5.0.1:
     resolution: {integrity: sha512-N+LqofjR2zuzTjCPzyDUdSshy4Ma6li7p/c3pA78uTwzFgENbgbUrm2ugwsOdcjI1muO+o6Dgzp9p8WHtn/39Q==}
@@ -1043,6 +1003,9 @@ packages:
     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
     hasBin: true
 
+  node-int64@0.4.0:
+    resolution: {integrity: sha512-O5lz91xSOeoXP6DulyHfllpq+Eg00MWitZIbtPfoSEvqIHdl5gfcY6hYzDWnj0qD5tz52PI08u9qUvSVeUBeHw==}
+
   normalize-wheel-es@1.2.0:
     resolution: {integrity: sha512-Wj7+EJQ8mSuXr2iWfnujrimU35R2W4FAErEyTmJoJ7ucwTn2hOUSsRehMb5RSYkxXGTM7Y9QpvPmp++w5ftoJw==}
 
@@ -1120,6 +1083,10 @@ packages:
     resolution: {integrity: sha512-h36JMxKRqrAxVD8201FrCpyeNuUY9Y5zZwujr20fFO77tpUtGa6EZzfKw/3WaiBX95fq7+MpsuMLNdSnORAwSA==}
     engines: {node: '>=14.18.0'}
 
+  read-excel-file@9.3.24:
+    resolution: {integrity: sha512-tawhQkK2k5WQ3N/KF/dl9VFWMBb/ILP3CjSbSCCLi7Zk7D/4om1HdaW5H5gu5w4bl92i9powTKHpS4DnMFo3vw==}
+    engines: {node: '>=18'}
+
   readdirp@5.0.0:
     resolution: {integrity: sha512-9u/XQ1pvrQtYyMpZe7DXKv2p5CNvyVwzUB6uhLAnQwHMSgKMBR62lc7AHljaeteeHXn11XTAaLLUVZYVZyuRBQ==}
     engines: {node: '>= 20.19.0'}
@@ -1184,6 +1151,10 @@ packages:
         optional: true
       rollup:
         optional: true
+
+  saxen@11.2.0:
+    resolution: {integrity: sha512-2bG564AAJcm/3vyZC0Uhs/mACrH+4AHMaKHKAB2M5xMqomUZa27FQ7MYaQGFKVcJk/MVzSEQ34A8QZWW+eiWEw==}
+    engines: {node: '>= 20.12'}
 
   scule@1.3.0:
     resolution: {integrity: sha512-6FtHJEvt+pVMIB9IBY+IcCJ6Z5f1iQnytgyfKMhDKgmzYG+TeH/wx1y3l27rshSbLiSanrR9ffZDrEsmjlQF2g==}
@@ -1324,6 +1295,10 @@ packages:
         optional: true
       webpack:
         optional: true
+
+  unzipper-esm@0.13.3:
+    resolution: {integrity: sha512-LUO6VZ6fCzkDbdMev0/fOhoIeVGKaOkTIOoYxVLE0SQjfvmAHK+oywl7lfhloSZIsdGJ25mJ18Mtd9CyTASjrA==}
+    engines: {node: '>=8.0.0'}
 
   vfile-location@5.0.3:
     resolution: {integrity: sha512-5yXvWDEgqeiYiBe1lbxYF7UMAIm/IcopxMHrMQDq3nvKcjPKIhZklUKL+AE7J7uApI4kwe2snsK+eI6UTj9EHg==}
@@ -1492,6 +1467,10 @@ packages:
     resolution: {integrity: sha512-hUrmaWBdVDcxvYqnyh09zunKzROWjbZTiNy8dBEjkS7ehEDQibXJ7XvlmtbwuTclUiIyN+CyXQD4Vmko8fNm8w==}
     engines: {node: '>=8'}
     hasBin: true
+
+  worker-f@0.1.26:
+    resolution: {integrity: sha512-U4x0Z6qFKcadZjc0HbSxzlWogppygs0U48mRNSaqdAiRBIuItvbiuZmG268SxwGcot8pkhuqNERfVrEcmmGtKg==}
+    engines: {node: '>=12'}
 
   wrap-ansi@7.0.0:
     resolution: {integrity: sha512-YVGIj2kamLSTxw6NsZjoBxfSwsn0ycdesmc4p+Q21c5zPuZ1pl+NfxVdxPtdHvmNVOQ6XSYG4AUtyt/Fi7D16Q==}
@@ -2070,6 +2049,8 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.5
 
+  fflate@0.8.3: {}
+
   fsevents@2.3.2:
     optional: true
 
@@ -2077,6 +2058,8 @@ snapshots:
     optional: true
 
   get-caller-file@2.0.5: {}
+
+  graceful-fs@4.2.12: {}
 
   hast-util-from-dom@5.0.1:
     dependencies:
@@ -2649,6 +2632,8 @@ snapshots:
 
   nanoid@3.3.16: {}
 
+  node-int64@0.4.0: {}
+
   normalize-wheel-es@1.2.0: {}
 
   nostics@1.2.0: {}
@@ -2716,6 +2701,13 @@ snapshots:
   quansync@0.2.11: {}
 
   radash@12.1.1: {}
+
+  read-excel-file@9.3.24:
+    dependencies:
+      fflate: 0.8.3
+      saxen: 11.2.0
+      unzipper-esm: 0.13.3
+      worker-f: 0.1.26
 
   readdirp@5.0.0: {}
 
@@ -2849,6 +2841,8 @@ snapshots:
     optionalDependencies:
       rolldown: 1.1.5
 
+  saxen@11.2.0: {}
+
   scule@1.3.0: {}
 
   siginfo@2.0.0: {}
@@ -2964,6 +2958,11 @@ snapshots:
     optionalDependencies:
       rolldown: 1.1.5
       vite: 8.1.5(@types/node@26.1.1)(yaml@2.9.0)
+
+  unzipper-esm@0.13.3:
+    dependencies:
+      graceful-fs: 4.2.12
+      node-int64: 0.4.0
 
   vfile-location@5.0.3:
     dependencies:
@@ -3107,6 +3106,8 @@ snapshots:
     dependencies:
       siginfo: 2.0.0
       stackback: 0.0.2
+
+  worker-f@0.1.26: {}
 
   wrap-ansi@7.0.0:
     dependencies:

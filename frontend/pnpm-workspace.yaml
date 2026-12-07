@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - read-excel-file@9.3.24

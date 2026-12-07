@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { FolderOpen, X } from "@lucide/vue";
+import { FolderOpen } from "@lucide/vue";
 
 import {
   AppBrandMark,
   AppChatComposer,
   AppConfirmDialog,
   AppConversationSidebar,
-  AppFileCard,
+  AppFilePanel,
   AppMessageList,
   AppShell,
   AppShortcutsDialog,
@@ -319,45 +319,22 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-if="workspace.storageEnabled.value" #inspector>
-      <section class="file-inspector-shell">
-        <header class="file-inspector-shell__header">
-          <h3>文件与预览</h3>
-          <button
-            type="button"
-            class="icon-button"
-            aria-label="关闭文件侧栏"
-            data-testid="files-inspector-close"
-            @click="workspace.closeFileInspector()"
-          >
-            <X :size="16" :stroke-width="1.8" aria-hidden="true" />
-          </button>
-        </header>
-        <div class="file-inspector-shell__body">
-          <div v-if="workspace.selectedFile.value" class="file-inspector-shell__selected">
-            <AppFileCard
-              :file="workspace.selectedFile.value"
-              state="ready"
-              active
-            />
-          </div>
-          <div v-if="workspace.files.value.length > 0" class="file-inspector-shell__list">
-            <AppFileCard
-              v-for="item in workspace.filteredFiles.value"
-              :key="item.id"
-              :file="item"
-              state="ready"
-              compact
-              show-delete
-              :active="workspace.selectedFile.value?.id === item.id"
-              @preview="workspace.openFilePreview"
-              @delete="workspace.deleteFile"
-            />
-          </div>
-          <p v-else class="file-inspector-shell__empty">
-            当前对话还没有文件。上传附件或让麦芽生成文档后，将在此处展示。
-          </p>
-        </div>
-      </section>
+      <AppFilePanel
+        :files="workspace.files.value"
+        :filtered-files="workspace.filteredFiles.value"
+        :selected-file="workspace.selectedFile.value"
+        :filter-kind="workspace.fileFilterKind.value"
+        :loading="workspace.loadingFiles.value"
+        :has-more="workspace.hasMoreFiles.value"
+        :loading-more="workspace.loadingMoreFiles.value"
+        :error="workspace.filesError.value"
+        :on-delete-file="workspace.deleteFile"
+        @select="workspace.selectFile"
+        @close="workspace.closeFileInspector"
+        @filter-change="workspace.setFileFilterKind"
+        @load-more="workspace.loadMoreFiles"
+        @retry="workspace.reloadFiles"
+      />
     </template>
   </AppShell>
 

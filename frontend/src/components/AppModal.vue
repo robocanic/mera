@@ -62,6 +62,8 @@ function handleKeydown(event: KeyboardEvent): void {
   }
   if (event.key === "Escape") {
     event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
     requestClose();
     return;
   }
