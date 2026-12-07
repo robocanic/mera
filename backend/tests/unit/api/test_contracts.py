@@ -14,11 +14,13 @@ from backend.app.common.provider import CompatibilityProfile
 from backend.app.db import ConversationCursor, MessageRecord, RecordStatus
 from backend.app.schemas import (
     AgentEventEnvelope,
+    FileCreatedData,
     LoopCompletedData,
     LoopFailedData,
     MessagePersistedData,
     TurnUsageResponse,
 )
+from backend.app.schemas.auth import AuthenticatedFrontendConfigResponse
 from backend.app.schemas.common import (
     DEFAULT_TURN_PAGE_SIZE,
     MAX_TURN_PAGE_SIZE,
@@ -32,6 +34,20 @@ from backend.app.schemas.conversation import (
     ConversationResponse,
     ConversationSubmitRequest,
     ConversationUpdate,
+)
+from backend.app.schemas.file import (
+    FileListResponse,
+    FileResponse,
+    FileSummary,
+    FileUploadCompleteRequest,
+    FileUploadInitMultipartResponse,
+    FileUploadInitRequest,
+    FileUploadInitResponse,
+    FileUploadInitSingleResponse,
+    FileUploadPartsRequest,
+    FileUploadPartsResponse,
+    decode_file_cursor,
+    encode_file_cursor,
 )
 from backend.app.schemas.provider import ProviderProfileCapabilities
 from backend.app.schemas.turn import (
@@ -48,11 +64,12 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import TypeAdapter, ValidationError
 
 CONTRACTS = Path("docs/contracts/phase1")
+PHASE21_CONTRACTS = Path("docs/contracts/phase2.1")
 
 
-def _load_json(name: str) -> dict[str, object]:
+def _load_json(name: str, *, base: Path = CONTRACTS) -> dict[str, object]:
     return TypeAdapter(dict[str, object]).validate_json(
-        (CONTRACTS / name).read_text(encoding="utf-8")
+        (base / name).read_text(encoding="utf-8")
     )
 
 
@@ -140,9 +157,15 @@ def test_openapi_exposes_only_frozen_public_http_contract(settings: Settings) ->
         "/api/v1/health/ready",
         "/api/v1/conversations",
         "/api/v1/conversations/{conversation_id}",
+        "/api/v1/conversations/{conversation_id}/files",
         "/api/v1/conversations/{conversation_id}/messages",
         "/api/v1/conversations/{conversation_id}/turns",
         "/api/v1/conversations/{conversation_id}/turns/{turn_id}",
+        "/api/v1/files/uploads",
+        "/api/v1/files/{file_id}",
+        "/api/v1/files/{file_id}/complete",
+        "/api/v1/files/{file_id}/content",
+        "/api/v1/files/{file_id}/upload-parts",
     }
     assert "post" not in paths["/api/v1/conversations/{conversation_id}/messages"]
     assert "get" in paths["/api/v1/conversations/{conversation_id}/messages"]
@@ -445,3 +468,66 @@ def test_provider_profile_capabilities_exposes_supports_stream_usage() -> None:
         unsupported_optional_parameters=frozenset(),
     )
     assert enabled_caps.supports_stream_usage is True
+
+
+def test_phase21_http_and_sse_golden_contracts() -> None:
+    from backend.app.db import FileCursor
+
+    http_golden = _load_json("http-golden.json", base=PHASE21_CONTRACTS)
+    sse_golden = _load_json("sse-golden.json", base=PHASE21_CONTRACTS)
+
+    config = AuthenticatedFrontendConfigResponse.model_validate(http_golden["bootstrap_config"])
+    assert config.model_dump(mode="json") == http_golden["bootstrap_config"]
+
+    init_req = FileUploadInitRequest.model_validate(http_golden["upload_init_request"])
+    assert init_req.model_dump(mode="json") == http_golden["upload_init_request"]
+
+    init_adapter: TypeAdapter[FileUploadInitResponse] = TypeAdapter(FileUploadInitResponse)
+    single_resp = init_adapter.validate_python(http_golden["upload_init_single_response"])
+    assert isinstance(single_resp, FileUploadInitSingleResponse)
+    assert single_resp.model_dump(mode="json") == http_golden["upload_init_single_response"]
+
+    multipart_resp = init_adapter.validate_python(http_golden["upload_init_multipart_response"])
+    assert isinstance(multipart_resp, FileUploadInitMultipartResponse)
+    assert multipart_resp.model_dump(mode="json") == http_golden["upload_init_multipart_response"]
+
+    parts_req = FileUploadPartsRequest.model_validate(http_golden["upload_parts_request"])
+    assert parts_req.model_dump(mode="json") == http_golden["upload_parts_request"]
+    with pytest.raises(ValidationError):
+        FileUploadPartsRequest(part_numbers=(1, 1))
+    with pytest.raises(ValidationError):
+        FileUploadPartsRequest(part_numbers=())
+
+    parts_resp = FileUploadPartsResponse.model_validate(http_golden["upload_parts_response"])
+    assert parts_resp.model_dump(mode="json") == http_golden["upload_parts_response"]
+
+    complete_req = FileUploadCompleteRequest.model_validate(
+        http_golden["upload_complete_request_multipart"]
+    )
+    assert complete_req.model_dump(mode="json") == http_golden["upload_complete_request_multipart"]
+
+    upload_resp = FileResponse.model_validate(http_golden["file_upload_response"])
+    assert upload_resp.model_dump(mode="json") == http_golden["file_upload_response"]
+
+    artifact_summary = FileSummary.model_validate(http_golden["file_artifact_summary"])
+    assert artifact_summary.model_dump(mode="json") == http_golden["file_artifact_summary"]
+
+    file_list = FileListResponse.model_validate(http_golden["file_list_response"])
+    assert file_list.model_dump(mode="json") == http_golden["file_list_response"]
+
+    submit_files = ConversationSubmitRequest.model_validate(
+        http_golden["submit_request_with_files"]
+    )
+    assert submit_files.content == ""
+    assert submit_files.file_ids == ("501",)
+
+    file_created = AgentEventEnvelope.model_validate(sse_golden["file_created"])
+    assert isinstance(file_created.data, FileCreatedData)
+    assert file_created.data.tool_call_id == "call_persist_1"
+    assert file_created.model_dump(mode="json") == sse_golden["file_created"]
+
+    cursor = FileCursor(id=502)
+    encoded_file_cursor = encode_file_cursor(cursor)
+    assert decode_file_cursor(encoded_file_cursor) == cursor
+    with pytest.raises(InvalidCursorError):
+        decode_file_cursor(encode_turn_cursor(502))

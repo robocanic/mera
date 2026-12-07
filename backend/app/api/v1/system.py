@@ -45,6 +45,11 @@ def build_system_router() -> APIRouter:
             user=authenticated.user,
             csrf_token=authenticated.csrf_token.reveal(),
             max_message_length=settings.agent.messages.max_message_length,
+            storage_enabled=settings.storage.enabled,
+            max_upload_bytes=settings.storage.max_upload_bytes,
+            max_attachments_per_message=settings.storage.max_attachments_per_message,
+            multipart_threshold_bytes=settings.storage.multipart_threshold_bytes,
+            multipart_part_size_bytes=settings.storage.multipart_part_size_bytes,
         )
 
     @router.get(

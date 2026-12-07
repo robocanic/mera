@@ -64,6 +64,11 @@ async def test_bootstrap_live_and_ready_are_safe(
         "csrf_token": bootstrap.json()["csrf_token"],
         "config": {
             "max_message_length": 32768,
+            "storage_enabled": False,
+            "max_upload_bytes": 536870912,
+            "max_attachments_per_message": 10,
+            "multipart_threshold_bytes": 16777216,
+            "multipart_part_size_bytes": 8388608,
         },
     }
     serialized = bootstrap.text.lower()

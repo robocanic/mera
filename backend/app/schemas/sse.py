@@ -5,6 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Literal, Self
 
+from backend.app.schemas.file import FileSummary
 from backend.app.schemas.primitives import (
     ApiModel,
     EntityId,
@@ -80,6 +81,7 @@ class AgentEventType(StrEnum):
     TOOL_STARTED = "agent.tool.started"
     TOOL_COMPLETED = "agent.tool.completed"
     TOOL_FAILED = "agent.tool.failed"
+    FILE_CREATED = "agent.file.created"
     LOOP_COMPLETED = "agent.loop.completed"
     LOOP_FAILED = "agent.loop.failed"
     STREAM_RESET = "agent.stream.reset"
@@ -183,6 +185,11 @@ class ToolFailedData(ToolCompletedData):
     message: str
 
 
+class FileCreatedData(FrozenSchema):
+    tool_call_id: str | None = None
+    file: FileSummary
+
+
 class LoopCompletedData(FrozenSchema):
     final_message_id: EntityId
     usage: TurnUsageResponse | None = None
@@ -212,6 +219,7 @@ AgentEventData = Annotated[
     | ToolStartedData
     | ToolCompletedData
     | ToolFailedData
+    | FileCreatedData
     | LoopCompletedData
     | LoopFailedData
     | StreamResetData,
@@ -235,6 +243,7 @@ class AgentEventEnvelope(FrozenSchema):
             AgentEventType.TOOL_STARTED: ToolStartedData,
             AgentEventType.TOOL_COMPLETED: ToolCompletedData,
             AgentEventType.TOOL_FAILED: ToolFailedData,
+            AgentEventType.FILE_CREATED: FileCreatedData,
             AgentEventType.LOOP_COMPLETED: LoopCompletedData,
             AgentEventType.LOOP_FAILED: LoopFailedData,
             AgentEventType.STREAM_RESET: StreamResetData,

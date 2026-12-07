@@ -34,6 +34,7 @@ from backend.app.schemas.conversation import (
     ConversationSummary,
     ConversationUpdate,
 )
+from backend.app.schemas.file import FileSummary
 from backend.app.schemas.turn import (
     TurnError,
     TurnListResponse,
@@ -110,6 +111,7 @@ def build_conversations_router() -> APIRouter:
             content=body.content,
             client_message_id=body.client_message_id,
             title=body.title,
+            file_ids=tuple(int(file_id) for file_id in body.file_ids),
         )
         return TurnSubmissionResponse(
             conversation=ConversationResponse.from_record(
@@ -121,6 +123,8 @@ def build_conversations_router() -> APIRouter:
                     turn=result.turn,
                     user_message=result.user_message,
                     final_message=result.final_message,
+                    attachments=result.attachments,
+                    artifacts=result.artifacts,
                 )
             ),
         )
@@ -311,12 +315,16 @@ def turn_response_from_detail(detail: TurnDetailRecord) -> TurnResponse:
         started_at=record.started_at,
         first_token_at=record.first_token_at,
         finished_at=record.finished_at,
-        user_message=TurnUserMessageResponse.from_record(detail.user_message),
+        user_message=TurnUserMessageResponse.from_record(
+            detail.user_message,
+            attachments=detail.attachments,
+        ),
         final_message=(
             TurnStepMessageResponse.from_record(detail.final_message)
             if detail.final_message is not None
             else None
         ),
+        artifacts=tuple(FileSummary.from_record(item) for item in detail.artifacts),
     )
 
 

@@ -40,6 +40,11 @@ class AuthenticatedUserResponse(ApiModel):
 
 class AuthenticatedFrontendConfigResponse(ApiModel):
     max_message_length: int
+    storage_enabled: bool = False
+    max_upload_bytes: int = 536_870_912
+    max_attachments_per_message: int = 10
+    multipart_threshold_bytes: int = 16_777_216
+    multipart_part_size_bytes: int = 8_388_608
 
 
 class AuthenticatedBootstrapResponse(ApiModel):
@@ -54,11 +59,21 @@ class AuthenticatedBootstrapResponse(ApiModel):
         user: UserRecord,
         csrf_token: str,
         max_message_length: int,
+        storage_enabled: bool = False,
+        max_upload_bytes: int = 536_870_912,
+        max_attachments_per_message: int = 10,
+        multipart_threshold_bytes: int = 16_777_216,
+        multipart_part_size_bytes: int = 8_388_608,
     ) -> Self:
         return cls(
             user=AuthenticatedUserResponse.from_record(user),
             csrf_token=csrf_token,
             config=AuthenticatedFrontendConfigResponse(
                 max_message_length=max_message_length,
+                storage_enabled=storage_enabled,
+                max_upload_bytes=max_upload_bytes,
+                max_attachments_per_message=max_attachments_per_message,
+                multipart_threshold_bytes=multipart_threshold_bytes,
+                multipart_part_size_bytes=multipart_part_size_bytes,
             ),
         )

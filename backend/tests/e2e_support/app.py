@@ -357,7 +357,7 @@ async def _reset_test_data(application: FastAPI) -> None:
     async with session_scope(session_factory) as session:
         await session.execute(
             text(
-                "TRUNCATE TABLE turns, messages, conversations, users "
+                "TRUNCATE TABLE files, sandboxes, turns, messages, conversations, users "
                 "RESTART IDENTITY CASCADE"
             )
         )

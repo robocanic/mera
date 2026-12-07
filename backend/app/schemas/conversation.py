@@ -29,13 +29,7 @@ class ConversationSubmitRequest(ApiModel):
         min_length=1,
         max_length=MAX_CONVERSATION_TITLE_LENGTH,
     )
-
-    @field_validator("content")
-    @classmethod
-    def require_visible_content(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("content must not be blank")
-        return value
+    file_ids: tuple[EntityId, ...] = Field(default=(), max_length=20)
 
     @field_validator("title", mode="before")
     @classmethod
@@ -47,7 +41,9 @@ class ConversationSubmitRequest(ApiModel):
         return value.strip()
 
     @model_validator(mode="after")
-    def forbid_title_for_existing_conversation(self) -> Self:
+    def validate_submission_shape(self) -> Self:
+        if not self.content.strip() and not self.file_ids:
+            raise ValueError("content must not be blank when no files are attached")
         if self.conversation_id is not None and self.title is not None:
             raise ValueError("title cannot be specified when conversation_id is provided")
         return self

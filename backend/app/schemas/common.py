@@ -6,8 +6,8 @@ import base64
 import binascii
 import hashlib
 import hmac
+from typing import TYPE_CHECKING
 
-from backend.app.db import ConversationCursor
 from backend.app.schemas.primitives import (
     MAX_DATABASE_ENTITY_ID as MAX_DATABASE_ENTITY_ID,
 )
@@ -31,6 +31,9 @@ from pydantic import (
     Field,
     ValidationError,
 )
+
+if TYPE_CHECKING:
+    from backend.app.db import ConversationCursor
 
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
@@ -89,6 +92,8 @@ def encode_conversation_cursor(cursor: ConversationCursor) -> str:
 
 def decode_conversation_cursor(token: str) -> ConversationCursor:
     """Validate and decode a Conversation list cursor."""
+    from backend.app.db import ConversationCursor
+
     try:
         payload = _ConversationCursorPayload.model_validate_json(_decode_payload(token))
     except (UnicodeDecodeError, ValidationError, ValueError) as exc:
@@ -109,6 +114,14 @@ def decode_turn_cursor(token: str) -> int:
     except (UnicodeDecodeError, ValidationError, ValueError) as exc:
         raise InvalidCursorError("invalid turn cursor") from exc
     return payload.before_turn_no
+
+
+def encode_signed_cursor_payload(payload: bytes) -> str:
+    return _encode_payload(payload)
+
+
+def decode_signed_cursor_payload(token: str) -> bytes:
+    return _decode_payload(token)
 
 
 def _encode_payload(payload: bytes) -> str:

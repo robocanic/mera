@@ -58,7 +58,14 @@ async def test_register_protected_access_logout_and_login_rotation(
             "role": "user",
         },
         "csrf_token": body["csrf_token"],
-        "config": {"max_message_length": 32768},
+        "config": {
+            "max_message_length": 32768,
+            "storage_enabled": False,
+            "max_upload_bytes": 536870912,
+            "max_attachments_per_message": 10,
+            "multipart_threshold_bytes": 16777216,
+            "multipart_part_size_bytes": 8388608,
+        },
     }
     assert "password_hash" not in registered.text
     assert "$argon2id$fake" not in registered.text

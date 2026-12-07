@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal, Self
 
 from backend.app.agent import MessageRole, PersistedToolCall, TurnStatus
-from backend.app.db import MessageRecord
+from backend.app.db import FileRecord, MessageRecord
 from backend.app.schemas.common import (
     ApiModel,
     CursorPageResponse,
@@ -15,6 +15,7 @@ from backend.app.schemas.common import (
     UtcDatetime,
 )
 from backend.app.schemas.conversation import ConversationResponse
+from backend.app.schemas.file import FileSummary
 from backend.app.schemas.sse import TurnUsageResponse
 from pydantic import Field, model_validator
 
@@ -28,10 +29,16 @@ class TurnUserMessageResponse(ApiModel):
     sequence_no: SequenceNumber
     role: Literal["user"] = "user"
     content: str
+    attachments: tuple[FileSummary, ...] = ()
     created_at: UtcDatetime
 
     @classmethod
-    def from_record(cls, record: MessageRecord) -> Self:
+    def from_record(
+        cls,
+        record: MessageRecord,
+        *,
+        attachments: tuple[FileRecord, ...] = (),
+    ) -> Self:
         if record.role is not MessageRole.USER or record.content is None:
             raise ValueError("TurnUserMessageResponse requires a user message with content")
         return cls(
@@ -39,6 +46,7 @@ class TurnUserMessageResponse(ApiModel):
             sequence_no=str(record.sequence_no),
             role="user",
             content=record.content,
+            attachments=tuple(FileSummary.from_record(item) for item in attachments),
             created_at=record.created_at,
         )
 
@@ -115,6 +123,7 @@ class TurnResponse(ApiModel):
     finished_at: UtcDatetime | None
     user_message: TurnUserMessageResponse
     final_message: TurnStepMessageResponse | None
+    artifacts: tuple[FileSummary, ...] = ()
 
     @model_validator(mode="after")
     def validate_final_message(self) -> Self:

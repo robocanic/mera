@@ -9,6 +9,7 @@ from backend.app.api.errors import (
 from backend.app.api.v1 import (
     build_auth_router,
     build_conversations_router,
+    build_files_router,
     build_system_router,
 )
 from fastapi import APIRouter
@@ -28,6 +29,7 @@ def build_api_router(*, events_router: APIRouter | None = None) -> APIRouter:
         build_auth_router(),
         build_system_router(),
         build_conversations_router(),
+        build_files_router(),
     )
     child_routers = (*base_routers, events_router) if events_router is not None else base_routers
     known_routes = tuple(

@@ -41,6 +41,8 @@ from backend.app.services.authentication import (
     AuthenticationService,
 )
 from backend.app.services.conversations import ConversationService
+from backend.app.services.errors import storage_disabled
+from backend.app.services.files import FileService
 from backend.app.services.message_submission import MessageSubmissionService
 from backend.app.services.streaming import RedisAgentEventSink
 from fastapi import FastAPI, Path, Request
@@ -52,6 +54,10 @@ ConversationIdPath = Annotated[
     Path(pattern=r"^[1-9][0-9]*$", max_length=19),
 ]
 TurnIdPath = Annotated[
+    EntityId,
+    Path(pattern=r"^[1-9][0-9]*$", max_length=19),
+]
+FileIdPath = Annotated[
     EntityId,
     Path(pattern=r"^[1-9][0-9]*$", max_length=19),
 ]
@@ -146,12 +152,25 @@ def get_token_codec(request: Request) -> BaseTokenCodec:
     return cast(BaseTokenCodec, request.app.state.auth_token_codec)
 
 
+def get_file_service(request: Request) -> FileService | None:
+    file_service = getattr(request.app.state, "file_service", None)
+    return file_service if isinstance(file_service, FileService) else None
+
+
+def require_file_service(request: Request) -> FileService:
+    service = get_file_service(request)
+    if service is None:
+        raise storage_disabled()
+    return service
+
+
 def get_conversation_service(request: Request) -> ConversationService:
     factory = cast(AsyncSessionFactory, request.app.state.session_factory)
     sandbox_service = getattr(request.app.state, "sandbox_service", None)
     return ConversationService(
         factory,
         sandbox_service=sandbox_service if isinstance(sandbox_service, SandboxService) else None,
+        file_service=get_file_service(request),
     )
 
 
@@ -173,6 +192,7 @@ def get_message_submission_service(request: Request) -> MessageSubmissionService
             if isinstance(worker_id, str)
             else None
         ),
+        file_service=get_file_service(request),
     )
 
 
