@@ -99,13 +99,6 @@ class Message(AuditMixin, Base):
             "sequence_no",
         ),
         Index(
-            "ix_messages_user_conversation_request_sequence",
-            "user_id",
-            "conversation_id",
-            "request_message_id",
-            "sequence_no",
-        ),
-        Index(
             "ix_messages_user_conversation_turn_sequence",
             "user_id",
             "conversation_id",

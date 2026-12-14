@@ -14,7 +14,6 @@ from backend.app.api.dependencies import (
     require_authenticated_write,
 )
 from backend.app.api.errors import ErrorEnvelopeRoute, document_error_responses
-from backend.app.common.errors import AppError
 from backend.app.db import UserRecord
 from backend.app.schemas.common import (
     MAX_TURN_PAGE_SIZE,
@@ -46,6 +45,7 @@ from backend.app.schemas.turn import (
     TurnUserMessageResponse,
 )
 from backend.app.services.conversations import ConversationService, TurnDetailRecord
+from backend.app.services.errors import invalid_cursor as _invalid_cursor
 from backend.app.services.message_submission import MessageSubmissionService
 from fastapi import APIRouter, Depends, Query, Response, status
 
@@ -325,12 +325,4 @@ def turn_response_from_detail(detail: TurnDetailRecord) -> TurnResponse:
             else None
         ),
         artifacts=tuple(FileSummary.from_record(item) for item in detail.artifacts),
-    )
-
-
-def _invalid_cursor() -> AppError:
-    return AppError(
-        code="invalid_cursor",
-        message="The pagination cursor is invalid.",
-        http_status=HTTPStatus.UNPROCESSABLE_ENTITY,
     )

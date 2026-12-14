@@ -151,7 +151,7 @@ class File(AuditMixin, Base):
     conversation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     turn_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    tool_call_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    tool_call_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
     kind: Mapped[FileKind] = mapped_column(
         PostgreSQLEnum(
             FileKind,

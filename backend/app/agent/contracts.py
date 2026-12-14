@@ -83,6 +83,7 @@ class BaseMessagePersistence(ABC):
         message: str,
         *,
         first_token_at: datetime | None = None,
+        require_expired_lease: bool = False,
     ) -> TurnTerminalSummary | None:
         """Fail the loop, repair persisted dangling Tool Calls, and return terminal summary."""
 

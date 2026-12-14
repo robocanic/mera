@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from http import HTTPStatus
-from http.cookies import CookieError, SimpleCookie
 from urllib.parse import SplitResult, urlsplit
 
 from backend.app.auth import BaseTokenCodec, SessionToken
@@ -110,23 +109,20 @@ def read_session_token(
     *,
     token_codec: BaseTokenCodec,
 ) -> SessionToken | None:
-    """Read exactly one configured opaque session Cookie."""
+    """Read exactly one configured opaque session Cookie per RFC 6265."""
     cookie_name = get_settings(request).auth.cookie.name
     values: list[str] = []
     for header in request.headers.getlist("cookie"):
-        occurrences = sum(
-            1 for segment in header.split(";") if segment.partition("=")[0].strip() == cookie_name
-        )
-        if occurrences > 1:
-            raise SessionTokenInvalid("session cookie must be unique")
-        parsed = SimpleCookie()
-        try:
-            parsed.load(header)
-        except CookieError as error:
-            raise SessionTokenInvalid("cookie header is malformed") from error
-        morsel = parsed.get(cookie_name)
-        if morsel is not None:
-            values.append(morsel.value)
+        for segment in header.split(";"):
+            raw_name, sep, raw_value = segment.partition("=")
+            if not sep:
+                continue
+            if raw_name.strip() != cookie_name:
+                continue
+            value = raw_value.strip()
+            if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+                value = value[1:-1]
+            values.append(value)
     if not values:
         return None
     if len(values) != 1:
@@ -213,10 +209,10 @@ def _origin(url: SplitResult, *, allow_path: bool) -> tuple[str, str, int]:
     scheme = url.scheme.casefold()
     if scheme not in {"http", "https"} or url.username is not None or url.password is not None:
         raise ValueError("invalid origin")
-    if url.hostname is None or url.query or url.fragment:
+    if url.hostname is None:
         raise ValueError("invalid origin")
-    if not allow_path and url.path not in {"", "/"}:
-        raise ValueError("origin must not have a path")
+    if not allow_path and (url.path not in {"", "/"} or url.query or url.fragment):
+        raise ValueError("origin must not have a path, query, or fragment")
     try:
         port = url.port
     except ValueError as error:

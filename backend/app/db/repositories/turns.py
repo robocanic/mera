@@ -270,7 +270,7 @@ class TurnRepository:
             predicates.append(
                 or_(
                     Turn.lease_expires_at.is_(None),
-                    Turn.lease_expires_at <= func.clock_timestamp(),
+                    Turn.lease_expires_at <= func.now(),
                 )
             )
         models = (
@@ -413,6 +413,7 @@ class TurnRepository:
         error_code: str,
         error_message: str,
         first_token_at: datetime | None,
+        require_expired_lease: bool = False,
     ) -> TurnRecord | None:
         finished_at = datetime.now(UTC)
         values: dict[str, object] = {
@@ -426,11 +427,20 @@ class TurnRepository:
         }
         if first_token_at is not None:
             values["first_token_at"] = func.coalesce(Turn.first_token_at, first_token_at)
+        predicate: ColumnElement[bool] = Turn.turn_status == TurnStatus.RUNNING
+        if require_expired_lease:
+            predicate = and_(
+                predicate,
+                or_(
+                    Turn.lease_expires_at.is_(None),
+                    Turn.lease_expires_at <= func.now(),
+                ),
+            )
         return await self._update_and_return(
             user_id,
             conversation_id,
             turn_id,
-            extra_predicate=Turn.turn_status == TurnStatus.RUNNING,
+            extra_predicate=predicate,
             values=values,
         )
 

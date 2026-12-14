@@ -14,7 +14,6 @@ from backend.app.api.dependencies import (
     require_file_service,
 )
 from backend.app.api.errors import ErrorEnvelopeRoute, document_error_responses
-from backend.app.common.errors import AppError
 from backend.app.db import FileKind, UserRecord
 from backend.app.schemas.common import InvalidCursorError
 from backend.app.schemas.file import (
@@ -33,6 +32,7 @@ from backend.app.schemas.file import (
     decode_file_cursor,
     encode_file_cursor,
 )
+from backend.app.services.errors import invalid_cursor as _invalid_cursor
 from backend.app.services.files import (
     FileService,
     UploadInitSingleResult,
@@ -283,11 +283,3 @@ def build_files_router() -> APIRouter:
         HTTPStatus.SERVICE_UNAVAILABLE,
     )
     return router
-
-
-def _invalid_cursor() -> AppError:
-    return AppError(
-        code="invalid_cursor",
-        message="The pagination cursor is invalid.",
-        http_status=HTTPStatus.UNPROCESSABLE_ENTITY,
-    )

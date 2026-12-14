@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import TYPE_CHECKING, Annotated, Literal, Self
+from typing import TYPE_CHECKING, Literal, Self
 
 from backend.app.schemas.file import FileSummary
 from backend.app.schemas.primitives import (
@@ -213,7 +213,19 @@ class StreamResetData(FrozenSchema):
     reason: StreamResetReason
 
 
-AgentEventData = Annotated[
+_EVENT_DATA_BY_TYPE: dict[AgentEventType, type[FrozenSchema]] = {
+    AgentEventType.LOOP_STARTED: LoopStartedData,
+    AgentEventType.MESSAGE_PERSISTED: MessagePersistedData,
+    AgentEventType.TOOL_STARTED: ToolStartedData,
+    AgentEventType.TOOL_COMPLETED: ToolCompletedData,
+    AgentEventType.TOOL_FAILED: ToolFailedData,
+    AgentEventType.FILE_CREATED: FileCreatedData,
+    AgentEventType.LOOP_COMPLETED: LoopCompletedData,
+    AgentEventType.LOOP_FAILED: LoopFailedData,
+    AgentEventType.STREAM_RESET: StreamResetData,
+}
+
+AgentEventData = (
     LoopStartedData
     | MessagePersistedData
     | ToolStartedData
@@ -222,9 +234,8 @@ AgentEventData = Annotated[
     | FileCreatedData
     | LoopCompletedData
     | LoopFailedData
-    | StreamResetData,
-    Field(union_mode="left_to_right"),
-]
+    | StreamResetData
+)
 
 
 class AgentEventEnvelope(FrozenSchema):
@@ -235,20 +246,35 @@ class AgentEventEnvelope(FrozenSchema):
     created_at: SseUtcDatetime
     data: AgentEventData
 
+    @model_validator(mode="before")
+    @classmethod
+    def coerce_event_data_by_type(cls, value: object) -> object:
+        """Validate `data` directly against the schema for `type` instead of left-to-right Union."""
+        if not isinstance(value, dict):
+            return value
+        raw_type = value.get("type")
+        raw_data = value.get("data")
+        if raw_type is None or raw_data is None:
+            return value
+        try:
+            event_type = (
+                raw_type if isinstance(raw_type, AgentEventType) else AgentEventType(raw_type)
+            )
+        except ValueError:
+            return value
+        expected_cls = _EVENT_DATA_BY_TYPE[event_type]
+        if isinstance(raw_data, expected_cls):
+            return value
+        if isinstance(raw_data, FrozenSchema):
+            # Preserve strict mismatch rejection for wrong pre-constructed model types.
+            return value
+        validated_data = expected_cls.model_validate(raw_data)
+        return {**value, "data": validated_data}
+
     @model_validator(mode="after")
     def validate_event_data(self) -> AgentEventEnvelope:
-        expected: dict[AgentEventType, type[FrozenSchema]] = {
-            AgentEventType.LOOP_STARTED: LoopStartedData,
-            AgentEventType.MESSAGE_PERSISTED: MessagePersistedData,
-            AgentEventType.TOOL_STARTED: ToolStartedData,
-            AgentEventType.TOOL_COMPLETED: ToolCompletedData,
-            AgentEventType.TOOL_FAILED: ToolFailedData,
-            AgentEventType.FILE_CREATED: FileCreatedData,
-            AgentEventType.LOOP_COMPLETED: LoopCompletedData,
-            AgentEventType.LOOP_FAILED: LoopFailedData,
-            AgentEventType.STREAM_RESET: StreamResetData,
-        }
-        if not isinstance(self.data, expected[self.type]):
+        expected_cls = _EVENT_DATA_BY_TYPE[self.type]
+        if type(self.data) is not expected_cls:
             raise ValueError(f"data does not match event type {self.type}")
         return self
 

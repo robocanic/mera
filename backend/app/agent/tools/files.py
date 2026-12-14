@@ -38,10 +38,7 @@ def build_file_tools(
     ) -> ToolOutput:
         assert isinstance(arguments, PersistAndShowFileArguments)
         if context.tool_call_id is None:
-            return ToolOutput.failure(
-                "tool_execution_failed",
-                "Tool call identifier was not injected by runtime.",
-            )
+            raise RuntimeError("Tool call identifier was not injected by runtime.")
         try:
             outcome = await file_service.persist_from_sandbox(
                 user_id=context.user_id,

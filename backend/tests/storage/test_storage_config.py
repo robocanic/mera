@@ -124,6 +124,7 @@ def test_production_accepts_hardened_storage_config(valid_config: dict[str, Any]
         ("secret_access_key", "replace-with-secret", "placeholder"),
         ("auto_create_bucket", True, "auto_create_bucket"),
         ("auto_public_read_policy", True, "auto_public_read_policy"),
+        ("public_base_url", "https://mera.example.com/files", "cross-origin"),
     ],
 )
 def test_production_rejects_unsafe_storage_settings(

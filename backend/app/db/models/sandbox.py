@@ -72,7 +72,9 @@ class Sandbox(AuditMixin, Base):
             "sandbox_status",
             text("last_used_at ASC"),
             text("id ASC"),
-            postgresql_where=text("status = 'normal'"),
+            postgresql_where=text(
+                "status = 'normal' AND sandbox_status IN ('creating', 'active')"
+            ),
         ),
         Index(
             "ix_sandboxes_active_expires",
@@ -85,12 +87,6 @@ class Sandbox(AuditMixin, Base):
             text("creating_expires_at ASC"),
             text("id ASC"),
             postgresql_where=text("status = 'normal' AND sandbox_status = 'creating'"),
-        ),
-        Index(
-            "ix_sandboxes_user_conversation",
-            "user_id",
-            "conversation_id",
-            text("id DESC"),
         ),
     )
 

@@ -186,12 +186,11 @@ class ConversationService:
                 conversation_id=conversation_id,
                 now=now,
             )
-            if self._file_service is not None:
-                doomed_files = await FileRepository(session).soft_delete_for_conversation(
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    now=now,
-                )
+            doomed_files = await FileRepository(session).soft_delete_for_conversation(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                now=now,
+            )
         if self._sandbox_service is not None:
             for row in doomed_sandboxes:
                 if row.external_sandbox_id is not None:

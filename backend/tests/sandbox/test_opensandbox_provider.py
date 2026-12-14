@@ -28,8 +28,8 @@ from backend.app.sandbox.opensandbox import (
     build_glob_helper,
     build_grep_helper,
     build_network_policy,
+    build_prepare_read_helper,
     build_prepare_write_helper,
-    build_read_bytes_helper,
     build_read_slice_helper,
     map_sdk_exception,
 )
@@ -100,14 +100,15 @@ def test_helper_env_payload_read_write_glob_grep_and_injection_defense(tmp_path:
     resolved_target = Path(str(prep_out["resolved_path"]))
     resolved_target.write_bytes(b"alpha\npassword: str\ntarget line\n")
 
-    read_bytes_out = _run_helper(
-        *build_read_bytes_helper(
+    read_prep_out = _run_helper(
+        *build_prepare_read_helper(
             workspace_root=str(workspace),
             path=tricky_path,
             max_bytes=1024,
         )
     )
-    assert read_bytes_out["ok"] is True
+    assert read_prep_out["ok"] is True
+    assert read_prep_out["size_bytes"] == len(b"alpha\npassword: str\ntarget line\n")
 
     slice_out = _run_helper(
         *build_read_slice_helper(

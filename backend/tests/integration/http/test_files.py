@@ -66,7 +66,7 @@ async def files_app(
         session_factory=http_session_factory,
         storage=fake_storage,
         settings=storage_settings,
-        now_fn=lambda: datetime(2026, 12, 7, 9, 0, tzinfo=UTC),
+        now_fn=lambda: datetime.now(UTC),
     )
     existing_settings: Settings = http_app.state.settings
     http_app.state.settings = existing_settings.model_copy(update={"storage": storage_settings})

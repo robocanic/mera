@@ -679,6 +679,21 @@ class Settings(BaseSettings):
                         raise ValueError(
                             f"staging and production require an HTTPS {field_name}"
                         )
+                app_origin = (
+                    self.application.base_url.scheme,
+                    (self.application.base_url.host or "").casefold(),
+                    self.application.base_url.port or 443,
+                )
+                public_origin = (
+                    self.storage.public_base_url.scheme,
+                    (self.storage.public_base_url.host or "").casefold(),
+                    self.storage.public_base_url.port or 443,
+                )
+                if public_origin == app_origin:
+                    raise ValueError(
+                        "staging and production require storage.public_base_url to be "
+                        "cross-origin from application.base_url"
+                    )
                 placeholder_markers = ("minioadmin", "replace", "example", "development")
                 for secret_name, secret_val in (
                     ("storage.access_key_id", self.storage.access_key_id),

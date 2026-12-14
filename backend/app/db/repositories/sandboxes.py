@@ -25,14 +25,6 @@ class SandboxRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def get_by_id(self, sandbox_id: int) -> SandboxRecord | None:
-        stmt = select(Sandbox).where(
-            Sandbox.id == sandbox_id,
-            Sandbox.status == RecordStatus.NORMAL,
-        )
-        row = await self._session.scalar(stmt)
-        return to_sandbox_record(row) if row is not None else None
-
     async def get_current_slot(
         self,
         *,
@@ -282,33 +274,16 @@ class SandboxRepository:
         row = await self._session.scalar(stmt)
         return to_sandbox_record(row) if row is not None else None
 
-    async def list_expired_active(
+    async def fail_stale_creating_batch(
         self,
         *,
+        error_code: str,
         now: datetime,
         limit: int = 50,
     ) -> tuple[SandboxRecord, ...]:
-        stmt = (
-            select(Sandbox)
-            .where(
-                Sandbox.status == RecordStatus.NORMAL,
-                Sandbox.sandbox_status == SandboxStatus.ACTIVE,
-                Sandbox.expires_at <= now,
-            )
-            .order_by(Sandbox.expires_at.asc(), Sandbox.id.asc())
-            .limit(limit)
-        )
-        rows = (await self._session.scalars(stmt)).all()
-        return tuple(to_sandbox_record(row) for row in rows)
-
-    async def list_stale_creating(
-        self,
-        *,
-        now: datetime,
-        limit: int = 50,
-    ) -> tuple[SandboxRecord, ...]:
-        stmt = (
-            select(Sandbox)
+        """Claim and fail a bounded batch of stale creating slots with SKIP LOCKED."""
+        subq = (
+            select(Sandbox.id)
             .where(
                 Sandbox.status == RecordStatus.NORMAL,
                 Sandbox.sandbox_status == SandboxStatus.CREATING,
@@ -316,6 +291,56 @@ class SandboxRepository:
             )
             .order_by(Sandbox.creating_expires_at.asc(), Sandbox.id.asc())
             .limit(limit)
+            .with_for_update(skip_locked=True)
+            .scalar_subquery()
+        )
+        stmt = (
+            update(Sandbox)
+            .where(Sandbox.id.in_(subq))
+            .values(
+                sandbox_status=SandboxStatus.FAILED,
+                lease_owner=None,
+                creating_expires_at=None,
+                destroyed_at=now,
+                error_code=error_code,
+                updated_at=now,
+            )
+            .returning(Sandbox)
+        )
+        rows = (await self._session.scalars(stmt)).all()
+        return tuple(to_sandbox_record(row) for row in rows)
+
+    async def destroy_expired_active_batch(
+        self,
+        *,
+        now: datetime,
+        limit: int = 50,
+    ) -> tuple[SandboxRecord, ...]:
+        """Claim and mark destroyed a bounded batch of expired active slots with SKIP LOCKED."""
+        subq = (
+            select(Sandbox.id)
+            .where(
+                Sandbox.status == RecordStatus.NORMAL,
+                Sandbox.sandbox_status == SandboxStatus.ACTIVE,
+                Sandbox.expires_at <= now,
+            )
+            .order_by(Sandbox.expires_at.asc(), Sandbox.id.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+            .scalar_subquery()
+        )
+        stmt = (
+            update(Sandbox)
+            .where(Sandbox.id.in_(subq))
+            .values(
+                sandbox_status=SandboxStatus.DESTROYED,
+                lease_owner=None,
+                creating_expires_at=None,
+                destroyed_at=now,
+                error_code=None,
+                updated_at=now,
+            )
+            .returning(Sandbox)
         )
         rows = (await self._session.scalars(stmt)).all()
         return tuple(to_sandbox_record(row) for row in rows)

@@ -18,6 +18,7 @@ from backend.app.services.authentication import (
     AuthenticationRequired,
     AuthenticationService,
 )
+from backend.app.services.errors import turn_not_found
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 
@@ -54,11 +55,7 @@ def build_events_router(
             turn_id=int(turn_id),
         )
         if state is None:
-            raise AppError(
-                code="turn_not_found",
-                message="Turn not found.",
-                http_status=HTTPStatus.NOT_FOUND,
-            )
+            raise turn_not_found()
         auth_service = cast(
             AuthenticationService,
             request.app.state.authentication_service,

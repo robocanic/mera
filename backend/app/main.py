@@ -1,7 +1,6 @@
 """FastAPI application assembly with no import-time external I/O."""
 
 import asyncio
-import contextlib
 import logging
 import os
 import socket
@@ -18,7 +17,8 @@ from backend.app.agent import (
     ProviderConfig,
 )
 from backend.app.agent.factory import AgentFactory
-from backend.app.agent.middleware import RepositoryMessagePersistence
+from backend.app.agent.persistence import RepositoryMessagePersistence
+from backend.app.agent.prompts import build_system_prompt
 from backend.app.agent.providers import (
     create_provider_registry,
     resolve_stream_usage,
@@ -66,24 +66,6 @@ from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-_BASE_SYSTEM_PROMPT = "You are a helpful assistant, name is 麦芽(mera)."
-_SANDBOX_SYSTEM_PROMPT_ADDENDUM = (
-    "\n\nYou have access to an isolated per-conversation execution sandbox rooted at "
-    "/workspace via the bash, read_file, write_file, edit_file, glob, and grep tools. "
-    "Use write_file/edit_file for creating and editing files, read_file/glob/grep for "
-    "inspecting files, and bash for running scripts or generating deliverables (code, "
-    "documents, spreadsheets, data analysis). Keep all file paths inside /workspace. "
-    "The sandbox is ephemeral: if a tool returns sandbox_reset=true, previous files in "
-    "/workspace were cleared after expiration and must be recreated if still needed."
-)
-_FILE_SYSTEM_PROMPT_ADDENDUM = (
-    "\n\nUser-uploaded files appear in <attached_files> blocks with their direct public URLs. "
-    "To read or process an uploaded file inside the sandbox, fetch it directly with curl or Python "
-    "using the provided url (do not guess local paths). When you produce a deliverable file in "
-    "/workspace that the user should inspect, preview, or download (such as reports, charts, HTML "
-    "pages, spreadsheets, PDFs, images, or processed media), call persist_and_show_file to save it "
-    "to object storage and display an interactive file card in the conversation."
-)
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -147,59 +129,22 @@ class _ApplicationResources:
         self.storage_cors_allowed_origins = storage_cors_allowed_origins
 
 
-async def _periodic_file_reap(
-    file_service: FileService,
-    *,
+async def _periodic_loop(
+    name: str,
     interval_seconds: float,
+    step: Callable[[], Awaitable[object]],
 ) -> None:
-    """Periodically expire abandoned uploads/staging files and delete soft-deleted objects."""
+    """Run a background periodic task until cancelled, isolating per-pass failures."""
     while True:
         await asyncio.sleep(interval_seconds)
         try:
-            await file_service.reap_once()
+            await step()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             _LOGGER.warning(
-                "Periodic file reaper pass failed (exception_type=%s)",
-                type(exc).__name__,
-            )
-
-
-async def _periodic_sandbox_reaper(
-    sandbox_service: SandboxService,
-    *,
-    interval_seconds: float,
-) -> None:
-    """Periodically destroy expired active sandboxes and fail stale creating rows."""
-    while True:
-        await asyncio.sleep(interval_seconds)
-        try:
-            await sandbox_service.reap_once()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            _LOGGER.warning(
-                "Periodic sandbox reaper pass failed (exception_type=%s)",
-                type(exc).__name__,
-            )
-
-
-async def _periodic_lease_recovery(
-    recovery: LoopRecoveryService,
-    *,
-    interval_seconds: float,
-) -> None:
-    """Periodically reap expired running Turn leases for multi-worker deployments."""
-    while True:
-        await asyncio.sleep(interval_seconds)
-        try:
-            await recovery.recover_all_users()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            _LOGGER.warning(
-                "Periodic lease recovery pass failed (exception_type=%s)",
+                "Periodic %s pass failed (exception_type=%s)",
+                name,
                 type(exc).__name__,
             )
 
@@ -226,9 +171,10 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
                 )
         await resources.recovery.recover_all_users()
         recovery_task = asyncio.create_task(
-            _periodic_lease_recovery(
-                resources.recovery,
-                interval_seconds=resources.lease_recovery_interval_seconds,
+            _periodic_loop(
+                "lease recovery",
+                resources.lease_recovery_interval_seconds,
+                resources.recovery.recover_all_users,
             ),
             name="loop-lease-recovery",
         )
@@ -237,9 +183,10 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
             and resources.sandbox_reaper_interval_seconds is not None
         ):
             sandbox_reaper_task = asyncio.create_task(
-                _periodic_sandbox_reaper(
-                    resources.sandbox_service,
-                    interval_seconds=resources.sandbox_reaper_interval_seconds,
+                _periodic_loop(
+                    "sandbox reaper",
+                    resources.sandbox_reaper_interval_seconds,
+                    resources.sandbox_service.reap_once,
                 ),
                 name="sandbox-reaper",
             )
@@ -248,9 +195,10 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
             and resources.file_reaper_interval_seconds is not None
         ):
             file_reaper_task = asyncio.create_task(
-                _periodic_file_reap(
-                    resources.file_service,
-                    interval_seconds=resources.file_reaper_interval_seconds,
+                _periodic_loop(
+                    "file reaper",
+                    resources.file_reaper_interval_seconds,
+                    resources.file_service.reap_once,
                 ),
                 name="file-reaper",
             )
@@ -258,11 +206,30 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         app.state.ready = False
-        for bg_task in (file_reaper_task, sandbox_reaper_task, recovery_task):
-            if bg_task is not None:
-                bg_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await bg_task
+        bg_tasks = [
+            task
+            for task in (file_reaper_task, sandbox_reaper_task, recovery_task)
+            if task is not None
+        ]
+        for bg_task in bg_tasks:
+            bg_task.cancel()
+        if bg_tasks:
+            done, pending = await asyncio.wait(bg_tasks, timeout=5.0)
+            for finished in done:
+                if not finished.cancelled():
+                    task_exc = finished.exception()
+                    if task_exc is not None:
+                        _LOGGER.error(
+                            "Background task exited with error on shutdown "
+                            "(task=%s, exception_type=%s)",
+                            finished.get_name(),
+                            type(task_exc).__name__,
+                        )
+            for stuck in pending:
+                _LOGGER.warning(
+                    "Background task did not cancel within shutdown timeout (task=%s)",
+                    stuck.get_name(),
+                )
         closers: list[tuple[str, Callable[[], Awaitable[None]]]] = [
             ("task_registry", resources.task_registry.shutdown),
         ]
@@ -363,11 +330,10 @@ def create_app(
         sandbox_service=sandbox_service,
         file_service=file_service,
     )
-    system_prompt = _BASE_SYSTEM_PROMPT
-    if sandbox_service is not None:
-        system_prompt = f"{system_prompt}{_SANDBOX_SYSTEM_PROMPT_ADDENDUM}"
-        if file_service is not None:
-            system_prompt = f"{system_prompt}{_FILE_SYSTEM_PROMPT_ADDENDUM}"
+    system_prompt = build_system_prompt(
+        sandbox_enabled=sandbox_service is not None,
+        storage_enabled=file_service is not None,
+    )
     provider_config = _provider_config(resolved_settings)
     persistence = RepositoryMessagePersistence(
         session_factory,

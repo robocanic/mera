@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from typing import Protocol, cast
 
@@ -156,14 +156,26 @@ class _AsyncS3Client(Protocol):
     async def put_bucket_cors(self, **kwargs: object) -> dict[str, object]: ...
 
 
+_DANGEROUS_INLINE_MIMES = frozenset(
+    {
+        "text/html",
+        "application/xhtml+xml",
+        "image/svg+xml",
+    }
+)
+
+
 class S3ObjectStorageProvider:
-    """Async S3-compatible storage adapter backed by aioboto3."""
+    """Async S3-compatible storage adapter backed by aioboto3 with client reuse."""
 
     def __init__(self, settings: StorageSettings) -> None:
         self._settings = settings
         self._session = aioboto3.Session()
         self._config = build_s3_client_config(settings)
-        self._closed = False
+        self._client_lock = asyncio.Lock()
+        self._client_stack = AsyncExitStack()
+        self._cached_api_client: _AsyncS3Client | None = None
+        self._cached_presign_client: _AsyncS3Client | None = None
 
     @property
     def provider_name(self) -> str:
@@ -178,23 +190,56 @@ class S3ObjectStorageProvider:
             "config": self._config,
         }
 
-    def _api_client(self) -> AbstractAsyncContextManager[_AsyncS3Client]:
-        return cast(
-            AbstractAsyncContextManager[_AsyncS3Client],
-            self._session.client(
-                "s3",
-                **self._client_kwargs(endpoint_url=str(self._settings.endpoint_url)),
-            ),
-        )
+    async def _get_api_client(self) -> _AsyncS3Client:
+        if self._cached_api_client is not None:
+            return self._cached_api_client
+        async with self._client_lock:
+            if self._cached_api_client is None:
+                cm = cast(
+                    AbstractAsyncContextManager[_AsyncS3Client],
+                    self._session.client(
+                        "s3",
+                        **self._client_kwargs(endpoint_url=str(self._settings.endpoint_url)),
+                    ),
+                )
+                self._cached_api_client = await self._client_stack.enter_async_context(cm)
+            return self._cached_api_client
 
-    def _presign_client(self) -> AbstractAsyncContextManager[_AsyncS3Client]:
-        return cast(
-            AbstractAsyncContextManager[_AsyncS3Client],
-            self._session.client(
-                "s3",
-                **self._client_kwargs(endpoint_url=self._settings.effective_presign_endpoint_url),
-            ),
-        )
+    async def _get_presign_client(self) -> _AsyncS3Client:
+        presign_url = self._settings.effective_presign_endpoint_url.rstrip("/")
+        api_url = str(self._settings.endpoint_url).rstrip("/")
+        if presign_url == api_url:
+            return await self._get_api_client()
+        if self._cached_presign_client is not None:
+            return self._cached_presign_client
+        async with self._client_lock:
+            if self._cached_presign_client is None:
+                cm = cast(
+                    AbstractAsyncContextManager[_AsyncS3Client],
+                    self._session.client(
+                        "s3",
+                        **self._client_kwargs(endpoint_url=presign_url),
+                    ),
+                )
+                self._cached_presign_client = await self._client_stack.enter_async_context(cm)
+            return self._cached_presign_client
+
+    async def _run_op[T](
+        self,
+        op_name: str,
+        fn: Callable[[_AsyncS3Client], Awaitable[T]],
+        *,
+        presign: bool = False,
+    ) -> T:
+        try:
+            async with asyncio.timeout(self._settings.request_timeout_seconds):
+                client = await (
+                    self._get_presign_client() if presign else self._get_api_client()
+                )
+                return await fn(client)
+        except Exception as exc:
+            _LOGGER.warning("S3 %s failed (%s)", op_name, type(exc).__name__)
+            raise map_botocore_error(exc) from exc
 
     async def presign_put_object(
         self,
@@ -203,22 +248,20 @@ class S3ObjectStorageProvider:
         content_type: str,
         expires_in: int,
     ) -> PresignedPutTarget:
-        try:
-            async with asyncio.timeout(self._settings.request_timeout_seconds):
-                async with self._presign_client() as client:
-                    url = await client.generate_presigned_url(
-                        "put_object",
-                        Params={
-                            "Bucket": self._settings.bucket,
-                            "Key": key,
-                            "ContentType": content_type,
-                        },
-                        ExpiresIn=expires_in,
-                        HttpMethod="PUT",
-                    )
-        except Exception as exc:
-            _LOGGER.warning("S3 presign_put_object failed (%s)", type(exc).__name__)
-            raise map_botocore_error(exc) from exc
+        url = await self._run_op(
+            "presign_put_object",
+            lambda client: client.generate_presigned_url(
+                "put_object",
+                Params={
+                    "Bucket": self._settings.bucket,
+                    "Key": key,
+                    "ContentType": content_type,
+                },
+                ExpiresIn=expires_in,
+                HttpMethod="PUT",
+            ),
+            presign=True,
+        )
         return PresignedPutTarget(
             url=_as_str(url),
             headers={"Content-Type": content_type},
@@ -230,18 +273,15 @@ class S3ObjectStorageProvider:
         *,
         content_type: str,
     ) -> str:
-        try:
-            async with asyncio.timeout(self._settings.request_timeout_seconds):
-                async with self._api_client() as client:
-                    response = await client.create_multipart_upload(
-                        Bucket=self._settings.bucket,
-                        Key=key,
-                        ContentType=content_type,
-                    )
-        except Exception as exc:
-            _LOGGER.warning("S3 create_multipart_upload failed (%s)", type(exc).__name__)
-            raise map_botocore_error(exc) from exc
-        upload_id = _as_str(cast(Mapping[str, object], response).get("UploadId"))
+        response = await self._run_op(
+            "create_multipart_upload",
+            lambda client: client.create_multipart_upload(
+                Bucket=self._settings.bucket,
+                Key=key,
+                ContentType=content_type,
+            ),
+        )
+        upload_id = _as_str(response.get("UploadId"))
         if not upload_id:
             raise StorageError(StorageErrorCode.STORAGE_UNAVAILABLE)
         return upload_id
@@ -254,23 +294,21 @@ class S3ObjectStorageProvider:
         part_number: int,
         expires_in: int,
     ) -> str:
-        try:
-            async with asyncio.timeout(self._settings.request_timeout_seconds):
-                async with self._presign_client() as client:
-                    url = await client.generate_presigned_url(
-                        "upload_part",
-                        Params={
-                            "Bucket": self._settings.bucket,
-                            "Key": key,
-                            "UploadId": upload_id,
-                            "PartNumber": part_number,
-                        },
-                        ExpiresIn=expires_in,
-                        HttpMethod="PUT",
-                    )
-        except Exception as exc:
-            _LOGGER.warning("S3 presign_upload_part failed (%s)", type(exc).__name__)
-            raise map_botocore_error(exc) from exc
+        url = await self._run_op(
+            "presign_upload_part",
+            lambda client: client.generate_presigned_url(
+                "upload_part",
+                Params={
+                    "Bucket": self._settings.bucket,
+                    "Key": key,
+                    "UploadId": upload_id,
+                    "PartNumber": part_number,
+                },
+                ExpiresIn=expires_in,
+                HttpMethod="PUT",
+            ),
+            presign=True,
+        )
         return _as_str(url)
 
     async def complete_multipart_upload(
@@ -287,27 +325,27 @@ class S3ObjectStorageProvider:
                 for part in ordered
             ]
         }
-        try:
-            async with asyncio.timeout(self._settings.request_timeout_seconds):
-                async with self._api_client() as client:
-                    complete_resp = await client.complete_multipart_upload(
-                        Bucket=self._settings.bucket,
-                        Key=key,
-                        UploadId=upload_id,
-                        MultipartUpload=multipart_payload,
-                    )
-                    head_resp = await client.head_object(
-                        Bucket=self._settings.bucket,
-                        Key=key,
-                    )
-        except Exception as exc:
-            _LOGGER.warning("S3 complete_multipart_upload failed (%s)", type(exc).__name__)
-            raise map_botocore_error(exc) from exc
-        head_map = cast(Mapping[str, object], head_resp)
-        complete_map = cast(Mapping[str, object], complete_resp)
-        etag = _as_str(head_map.get("ETag")) or _as_str(complete_map.get("ETag"), default='"unknown"')
-        content_type = _as_str(head_map.get("ContentType"), default="application/octet-stream")
-        size_bytes = _as_int(head_map.get("ContentLength"))
+        complete_resp = await self._run_op(
+            "complete_multipart_upload",
+            lambda client: client.complete_multipart_upload(
+                Bucket=self._settings.bucket,
+                Key=key,
+                UploadId=upload_id,
+                MultipartUpload=multipart_payload,
+            ),
+        )
+        head_resp = await self._run_op(
+            "complete_multipart_head",
+            lambda client: client.head_object(
+                Bucket=self._settings.bucket,
+                Key=key,
+            ),
+        )
+        etag = _as_str(head_resp.get("ETag")) or _as_str(
+            complete_resp.get("ETag"), default='"unknown"'
+        )
+        content_type = _as_str(head_resp.get("ContentType"), default="application/octet-stream")
+        size_bytes = _as_int(head_resp.get("ContentLength"))
         return ObjectHead(size_bytes=size_bytes, etag=etag, content_type=content_type)
 
     async def abort_multipart_upload(
@@ -318,12 +356,12 @@ class S3ObjectStorageProvider:
     ) -> None:
         try:
             async with asyncio.timeout(self._settings.request_timeout_seconds):
-                async with self._api_client() as client:
-                    await client.abort_multipart_upload(
-                        Bucket=self._settings.bucket,
-                        Key=key,
-                        UploadId=upload_id,
-                    )
+                client = await self._get_api_client()
+                await client.abort_multipart_upload(
+                    Bucket=self._settings.bucket,
+                    Key=key,
+                    UploadId=upload_id,
+                )
         except ClientError as exc:
             code, status_code = _extract_client_error_code(exc)
             if code == "NoSuchUpload" or status_code == 404:
@@ -337,11 +375,11 @@ class S3ObjectStorageProvider:
     async def head_object(self, key: str) -> ObjectHead | None:
         try:
             async with asyncio.timeout(self._settings.request_timeout_seconds):
-                async with self._api_client() as client:
-                    response = await client.head_object(
-                        Bucket=self._settings.bucket,
-                        Key=key,
-                    )
+                client = await self._get_api_client()
+                response = await client.head_object(
+                    Bucket=self._settings.bucket,
+                    Key=key,
+                )
         except ClientError as exc:
             code, status_code = _extract_client_error_code(exc)
             if code in {"NoSuchKey", "NotFound", "404"} or status_code == 404:
@@ -351,11 +389,10 @@ class S3ObjectStorageProvider:
         except Exception as exc:
             _LOGGER.warning("S3 head_object failed (%s)", type(exc).__name__)
             raise map_botocore_error(exc) from exc
-        resp_map = cast(Mapping[str, object], response)
         return ObjectHead(
-            size_bytes=_as_int(resp_map.get("ContentLength")),
-            etag=_as_str(resp_map.get("ETag"), default='"unknown"'),
-            content_type=_as_str(resp_map.get("ContentType"), default="application/octet-stream"),
+            size_bytes=_as_int(response.get("ContentLength")),
+            etag=_as_str(response.get("ETag"), default='"unknown"'),
+            content_type=_as_str(response.get("ContentType"), default="application/octet-stream"),
         )
 
     async def read_object_head(self, key: str, *, max_bytes: int = 8_192) -> bytes:
@@ -363,23 +400,23 @@ class S3ObjectStorageProvider:
             return b""
         try:
             async with asyncio.timeout(self._settings.request_timeout_seconds):
-                async with self._api_client() as client:
-                    response = await client.get_object(
-                        Bucket=self._settings.bucket,
-                        Key=key,
-                        Range=f"bytes=0-{max_bytes - 1}",
-                    )
-                    body = cast(_AsyncS3Body, response["Body"])
-                    chunks = bytearray()
-                    try:
-                        while len(chunks) < max_bytes:
-                            chunk = await body.read(max_bytes - len(chunks))
-                            if not chunk:
-                                break
-                            chunks.extend(chunk)
-                    finally:
-                        body.close()
-                    raw = bytes(chunks)
+                client = await self._get_api_client()
+                response = await client.get_object(
+                    Bucket=self._settings.bucket,
+                    Key=key,
+                    Range=f"bytes=0-{max_bytes - 1}",
+                )
+                body = cast(_AsyncS3Body, response["Body"])
+                chunks = bytearray()
+                try:
+                    while len(chunks) < max_bytes:
+                        chunk = await body.read(max_bytes - len(chunks))
+                        if not chunk:
+                            break
+                        chunks.extend(chunk)
+                finally:
+                    body.close()
+                return bytes(chunks[:max_bytes])
         except ClientError as exc:
             code, status_code = _extract_client_error_code(exc)
             # Empty 0-byte objects return InvalidRange on bytes=0-N requests.
@@ -392,7 +429,6 @@ class S3ObjectStorageProvider:
         except Exception as exc:
             _LOGGER.warning("S3 read_object_head failed (%s)", type(exc).__name__)
             raise map_botocore_error(exc) from exc
-        return bytes(raw[:max_bytes]) if isinstance(raw, (bytes, bytearray)) else b""
 
     async def put_object(
         self,
@@ -401,22 +437,21 @@ class S3ObjectStorageProvider:
         *,
         content_type: str,
     ) -> ObjectHead:
-        try:
-            async with asyncio.timeout(self._settings.request_timeout_seconds):
-                async with self._api_client() as client:
-                    response = await client.put_object(
-                        Bucket=self._settings.bucket,
-                        Key=key,
-                        Body=data,
-                        ContentType=content_type,
-                    )
-        except Exception as exc:
-            _LOGGER.warning("S3 put_object failed (%s)", type(exc).__name__)
-            raise map_botocore_error(exc) from exc
-        resp_map = cast(Mapping[str, object], response)
+        put_kwargs: dict[str, object] = {
+            "Bucket": self._settings.bucket,
+            "Key": key,
+            "Body": data,
+            "ContentType": content_type,
+        }
+        if content_type.split(";", maxsplit=1)[0].strip().casefold() in _DANGEROUS_INLINE_MIMES:
+            put_kwargs["ContentDisposition"] = "attachment"
+        response = await self._run_op(
+            "put_object",
+            lambda client: client.put_object(**put_kwargs),
+        )
         return ObjectHead(
             size_bytes=len(data),
-            etag=_as_str(resp_map.get("ETag"), default='"unknown"'),
+            etag=_as_str(response.get("ETag"), default='"unknown"'),
             content_type=content_type,
         )
 
@@ -426,9 +461,7 @@ class S3ObjectStorageProvider:
         *,
         byte_range: tuple[int, int] | None = None,
     ) -> ObjectStream:
-        stack = AsyncExitStack()
         try:
-            client = await stack.enter_async_context(self._api_client())
             params: dict[str, object] = {
                 "Bucket": self._settings.bucket,
                 "Key": key,
@@ -437,21 +470,17 @@ class S3ObjectStorageProvider:
                 start, end = byte_range
                 params["Range"] = f"bytes={start}-{end}"
             async with asyncio.timeout(self._settings.request_timeout_seconds):
+                client = await self._get_api_client()
                 response = await client.get_object(**params)
         except Exception as exc:
-            await stack.aclose()
             _LOGGER.warning("S3 open_object_stream failed (%s)", type(exc).__name__)
             raise map_botocore_error(exc) from exc
-        except BaseException:
-            await stack.aclose()
-            raise
 
-        resp_map = cast(Mapping[str, object], response)
-        body = cast(_AsyncS3Body, resp_map["Body"])
-        content_length = _as_int(resp_map.get("ContentLength"))
-        content_range = _as_str(resp_map.get("ContentRange"))
+        body = cast(_AsyncS3Body, response["Body"])
+        content_length = _as_int(response.get("ContentLength"))
+        content_range = _as_str(response.get("ContentRange"))
         total_size = _parse_total_size_from_content_range(content_range, content_length)
-        content_type = _as_str(resp_map.get("ContentType"), default="application/octet-stream")
+        content_type = _as_str(response.get("ContentType"), default="application/octet-stream")
         closed = False
 
         async def _aclose() -> None:
@@ -459,12 +488,9 @@ class S3ObjectStorageProvider:
             if closed:
                 return
             closed = True
-            try:
-                close_fn = getattr(body, "close", None)
-                if callable(close_fn):
-                    close_fn()
-            finally:
-                await stack.aclose()
+            close_fn = getattr(body, "close", None)
+            if callable(close_fn):
+                close_fn()
 
         async def _iter_chunks() -> AsyncIterator[bytes]:
             try:
@@ -473,6 +499,9 @@ class S3ObjectStorageProvider:
                     if not chunk:
                         break
                     yield bytes(chunk)
+            except Exception as exc:
+                _LOGGER.warning("S3 stream read interrupted (%s)", type(exc).__name__)
+                raise map_botocore_error(exc) from exc
             finally:
                 await _aclose()
 
@@ -487,11 +516,11 @@ class S3ObjectStorageProvider:
     async def delete_object(self, key: str) -> None:
         try:
             async with asyncio.timeout(self._settings.request_timeout_seconds):
-                async with self._api_client() as client:
-                    await client.delete_object(
-                        Bucket=self._settings.bucket,
-                        Key=key,
-                    )
+                client = await self._get_api_client()
+                await client.delete_object(
+                    Bucket=self._settings.bucket,
+                    Key=key,
+                )
         except ClientError as exc:
             code, status_code = _extract_client_error_code(exc)
             if code in {"NoSuchKey", "NotFound", "404"} or status_code == 404:
@@ -508,38 +537,38 @@ class S3ObjectStorageProvider:
         public_read: bool = False,
         cors_allowed_origins: Sequence[str] = (),
     ) -> None:
-        try:
-            async with asyncio.timeout(self._settings.request_timeout_seconds):
-                async with self._api_client() as client:
-                    try:
-                        await client.head_bucket(Bucket=self._settings.bucket)
-                    except ClientError as exc:
-                        code, status_code = _extract_client_error_code(exc)
-                        if code in {"404", "NoSuchBucket", "NotFound"} or status_code == 404:
-                            create_kwargs: dict[str, object] = {"Bucket": self._settings.bucket}
-                            if self._settings.region != "us-east-1":
-                                create_kwargs["CreateBucketConfiguration"] = {
-                                    "LocationConstraint": self._settings.region
-                                }
-                            await client.create_bucket(**create_kwargs)
-                        else:
-                            raise
-                    if public_read:
-                        await client.put_bucket_policy(
-                            Bucket=self._settings.bucket,
-                            Policy=build_public_read_bucket_policy(
-                                bucket=self._settings.bucket,
-                                key_prefix=self._settings.key_prefix,
-                            ),
-                        )
-                    if cors_allowed_origins:
-                        await client.put_bucket_cors(
-                            Bucket=self._settings.bucket,
-                            CORSConfiguration=build_cors_configuration(cors_allowed_origins),
-                        )
-        except Exception as exc:
-            _LOGGER.warning("S3 ensure_bucket failed (%s)", type(exc).__name__)
-            raise map_botocore_error(exc) from exc
+        async def _ensure(client: _AsyncS3Client) -> None:
+            try:
+                await client.head_bucket(Bucket=self._settings.bucket)
+            except ClientError as exc:
+                code, status_code = _extract_client_error_code(exc)
+                if code in {"404", "NoSuchBucket", "NotFound"} or status_code == 404:
+                    create_kwargs: dict[str, object] = {"Bucket": self._settings.bucket}
+                    if self._settings.region != "us-east-1":
+                        create_kwargs["CreateBucketConfiguration"] = {
+                            "LocationConstraint": self._settings.region
+                        }
+                    await client.create_bucket(**create_kwargs)
+                else:
+                    raise
+            if public_read:
+                await client.put_bucket_policy(
+                    Bucket=self._settings.bucket,
+                    Policy=build_public_read_bucket_policy(
+                        bucket=self._settings.bucket,
+                        key_prefix=self._settings.key_prefix,
+                    ),
+                )
+            if cors_allowed_origins:
+                await client.put_bucket_cors(
+                    Bucket=self._settings.bucket,
+                    CORSConfiguration=build_cors_configuration(cors_allowed_origins),
+                )
+
+        await self._run_op("ensure_bucket", _ensure)
 
     async def aclose(self) -> None:
-        self._closed = True
+        async with self._client_lock:
+            self._cached_api_client = None
+            self._cached_presign_client = None
+            await self._client_stack.aclose()

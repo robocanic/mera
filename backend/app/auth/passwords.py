@@ -21,10 +21,6 @@ from backend.app.common.config import AuthSettings
 from pydantic import SecretStr
 
 _RESULT = TypeVar("_RESULT")
-_DUMMY_PHC = (
-    "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$"
-    "gGBk7BXwfeWssjmkdJWL1lFuVMDIh8yDDlEF3FuC4zo"
-)
 
 
 class PasswordPolicy:
@@ -56,6 +52,7 @@ class BoundedArgon2PasswordHasher(BasePasswordHasher):
             salt_len=argon2.salt_length,
             type=Type.ID,
         )
+        self._dummy_phc = self._hasher.hash("mera-dummy-timing-equalizer")
         self._executor = ThreadPoolExecutor(
             max_workers=executor.workers,
             thread_name_prefix="mera-auth-password",
@@ -83,7 +80,7 @@ class BoundedArgon2PasswordHasher(BasePasswordHasher):
         )
 
     async def verify_dummy(self, password: str) -> None:
-        await self._run(self._verify_sync, password, _DUMMY_PHC)
+        await self._run(self._verify_sync, password, self._dummy_phc)
 
     async def aclose(self) -> None:
         if self._closed:

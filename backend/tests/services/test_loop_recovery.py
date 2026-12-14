@@ -227,3 +227,29 @@ async def test_loop_recovery_repairs_running_turns_without_scanning_messages(
     assert repaired_orphan is not None
     assert repaired_orphan.agent_status is AgentStatus.FAILED
     assert repaired_orphan.last_error_code == "server_restarted"
+
+
+async def test_loop_recovery_skips_turn_whose_lease_was_renewed_after_scan(
+    session_factory: AsyncSessionFactory,
+) -> None:
+    context = await create_running_loop(session_factory, user_id=1)
+    adapter = FakeChatModelAdapter(ScriptedStreamingChatModel(script=()))
+    persistence = RepositoryMessagePersistence(session_factory, adapter)
+
+    # Simulate worker renewing lease right before recovery attempts fail_and_repair.
+    renewed = await persistence.renew_lease(
+        context,
+        lease_owner="worker-active",
+        lease_ttl_seconds=60.0,
+    )
+    assert renewed is True
+
+    summary = await persistence.fail_and_repair(
+        context,
+        "server_restarted",
+        "The server restarted.",
+        require_expired_lease=True,
+    )
+    assert summary is None
+    status, _ = await load_loop_state(session_factory, context)
+    assert status == AgentStatus.RUNNING.value

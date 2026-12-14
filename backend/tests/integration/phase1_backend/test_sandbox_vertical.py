@@ -225,7 +225,8 @@ async def test_vertical_sandbox_turn_reuse_readiness_and_delete_cleanup(
             # Delete conversation -> atomically marks destroyed and destroys remote sandbox
             del_resp = await client.delete(f"/api/v1/conversations/{conv_id}")
             assert del_resp.status_code == 204
-            await app.state.sandbox_service.drain_cleanup_tasks()
+            if app.state.sandbox_service._cleanup_tasks:
+                await asyncio.wait(tuple(app.state.sandbox_service._cleanup_tasks), timeout=5.0)
             assert live_id in fake_provider.destroyed_ids
             assert fake_provider.live_sandboxes == {}
 

@@ -83,7 +83,6 @@ def test_message_model_uses_postgresql_jsonb_and_frozen_indexes() -> None:
 
     index_names = {index.name for index in table.indexes}
     assert index_names == {
-        "ix_messages_user_conversation_request_sequence",
         "ix_messages_user_conversation_status_sequence",
         "ix_messages_user_conversation_turn_sequence",
         "uq_messages_turn_tool_call",
@@ -108,8 +107,6 @@ def test_turn_model_uses_frozen_indexes_and_constraints() -> None:
         "uq_turns_conversation_running",
         "ix_turns_active_conversation_turn_no_desc",
         "ix_turns_user_conversation_status_turn_no_desc",
-        "ix_turns_user_conversation_active_parent",
-        "ix_turns_analytics_created_status_model",
         "ix_turns_running_lease_expires",
     }
     active_page_index = next(

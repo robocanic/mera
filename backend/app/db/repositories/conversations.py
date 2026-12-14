@@ -313,14 +313,6 @@ class ConversationRepository:
         ).all()
         return tuple(to_conversation_record(model) for model in models)
 
-    async def list_running_for_recovery(self, user_id: int) -> tuple[ConversationRecord, ...]:
-        """Return this user's stale running Conversations for startup repair."""
-        return await self.list_running_for_recovery_batch(user_id=user_id, limit=200)
-
-    async def list_all_running_for_recovery(self) -> tuple[ConversationRecord, ...]:
-        """Return every stale loop for the internal startup recovery process."""
-        return await self.list_running_for_recovery_batch(user_id=None, limit=200)
-
     async def _update_and_return(
         self,
         user_id: int,

@@ -49,18 +49,13 @@ from fastapi import FastAPI, Path, Request
 from redis.asyncio import Redis
 
 CurrentSessionDependency = Callable[[Request], Awaitable[AuthenticatedSession]]
-ConversationIdPath = Annotated[
+EntityIdPath = Annotated[
     EntityId,
     Path(pattern=r"^[1-9][0-9]*$", max_length=19),
 ]
-TurnIdPath = Annotated[
-    EntityId,
-    Path(pattern=r"^[1-9][0-9]*$", max_length=19),
-]
-FileIdPath = Annotated[
-    EntityId,
-    Path(pattern=r"^[1-9][0-9]*$", max_length=19),
-]
+ConversationIdPath = EntityIdPath
+TurnIdPath = EntityIdPath
+FileIdPath = EntityIdPath
 
 
 class BaseCurrentUserProvider(ABC):

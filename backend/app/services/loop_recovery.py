@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from backend.app.agent import AgentExecutionContext, AgentStatus
-from backend.app.agent.middleware import AgentPersistenceError, RepositoryMessagePersistence
+from backend.app.agent.persistence import AgentPersistenceError, RepositoryMessagePersistence
 from backend.app.db import (
     AsyncSessionFactory,
     ConversationRecord,
@@ -21,10 +21,6 @@ _LOGGER = logging.getLogger(__name__)
 _RECOVERY_ERROR_CODE = "server_restarted"
 _RECOVERY_ERROR_MESSAGE = "The server restarted before the agent loop finished."
 _RECOVERY_BATCH_SIZE = 200
-
-
-class LoopRecoveryError(RuntimeError):
-    """Startup or periodic loop recovery encountered an unrecoverable error."""
 
 
 class LoopRecoveryService:
@@ -78,7 +74,10 @@ class LoopRecoveryService:
                 )
             if not batch:
                 break
-            repaired += await self._repair_running_turns(batch)
+            repaired += await self._repair_running_turns(
+                batch,
+                require_expired_lease=not include_unexpired,
+            )
             after_turn_id = batch[-1].id
             if len(batch) < self._batch_size:
                 break
@@ -105,6 +104,8 @@ class LoopRecoveryService:
     async def _repair_running_turns(
         self,
         running_turns: tuple[TurnRecord, ...],
+        *,
+        require_expired_lease: bool,
     ) -> int:
         repaired = 0
         for turn in running_turns:
@@ -118,6 +119,7 @@ class LoopRecoveryService:
                     ),
                     _RECOVERY_ERROR_CODE,
                     _RECOVERY_ERROR_MESSAGE,
+                    require_expired_lease=require_expired_lease,
                 )
             except AgentPersistenceError as exc:
                 _LOGGER.error(

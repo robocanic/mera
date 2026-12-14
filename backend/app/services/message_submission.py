@@ -162,22 +162,14 @@ class MessageSubmissionService:
                 )
 
         try:
-            if conversation_id is None:
-                result = await self._persist_new_conversation_submission(
-                    user_id=user_id,
-                    content=content,
-                    client_message_id=client_message_id,
-                    title=cleaned_title,
-                    file_ids=normalized_file_ids,
-                )
-            else:
-                result = await self._persist_existing_conversation_submission(
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    content=content,
-                    client_message_id=client_message_id,
-                    file_ids=normalized_file_ids,
-                )
+            result = await self._persist_submission(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                content=content,
+                client_message_id=client_message_id,
+                title=cleaned_title,
+                file_ids=normalized_file_ids,
+            )
         except IntegrityError as exc:
             constraint = extract_constraint_name(exc)
             if constraint is not None and constraint != _USER_CLIENT_MESSAGE_CONSTRAINT:
@@ -185,7 +177,6 @@ class MessageSubmissionService:
             replay = await self._resolve_integrity_error(
                 user_id=user_id,
                 conversation_id=conversation_id,
-                content=content,
                 client_message_id=client_message_id,
                 file_ids=normalized_file_ids,
             )
@@ -207,7 +198,7 @@ class MessageSubmissionService:
         )
         try:
             self._launcher.start(request)
-        except asyncio.CancelledError:
+        except BaseException as exc:
             await self._best_effort_repair_launch_failure(
                 user_id=user_id,
                 conversation_id=target_conversation_id,
@@ -215,35 +206,22 @@ class MessageSubmissionService:
                 turn_id=result.turn.id,
                 claimed_started_at=result.conversation.agent_started_at,
             )
+            if isinstance(exc, (asyncio.CancelledError, AppError)):
+                raise
+            if isinstance(exc, Exception):
+                raise AppError(
+                    code="agent_launcher_unavailable",
+                    message="The agent loop could not be started.",
+                    http_status=HTTPStatus.SERVICE_UNAVAILABLE,
+                ) from exc
             raise
-        except AppError:
-            await self._best_effort_repair_launch_failure(
-                user_id=user_id,
-                conversation_id=target_conversation_id,
-                request_message_id=result.user_message.id,
-                turn_id=result.turn.id,
-                claimed_started_at=result.conversation.agent_started_at,
-            )
-            raise
-        except Exception as exc:
-            await self._best_effort_repair_launch_failure(
-                user_id=user_id,
-                conversation_id=target_conversation_id,
-                request_message_id=result.user_message.id,
-                turn_id=result.turn.id,
-                claimed_started_at=result.conversation.agent_started_at,
-            )
-            raise AppError(
-                code="agent_launcher_unavailable",
-                message="The agent loop could not be started.",
-                http_status=HTTPStatus.SERVICE_UNAVAILABLE,
-            ) from exc
         return result
 
-    async def _persist_new_conversation_submission(
+    async def _persist_submission(
         self,
         *,
         user_id: int,
+        conversation_id: int | None,
         content: str,
         client_message_id: UUID,
         title: str | None,
@@ -258,19 +236,33 @@ class MessageSubmissionService:
             if await users.lock_normal_by_id(user_id) is None:
                 raise _current_user_unavailable()
 
+            locked_conversation: ConversationRecord | None = None
+            if conversation_id is not None:
+                locked_conversation = await conversations.lock_normal_for_user(
+                    user_id,
+                    conversation_id,
+                )
+                if locked_conversation is None:
+                    raise _conversation_not_found()
+
             existing = await messages.find_by_user_client_message_id(
                 user_id,
                 client_message_id,
             )
             if existing is not None:
-                return await self._replay_for_new_conversation(
+                return await self._replay_existing_message(
                     session,
                     user_id=user_id,
-                    content=content,
+                    conversation_id=conversation_id,
                     file_ids=file_ids,
                     existing=existing,
                 )
 
+            if (
+                locked_conversation is not None
+                and locked_conversation.agent_status is AgentStatus.RUNNING
+            ):
+                raise _conversation_busy()
             running_count = await conversations.count_running_for_user(user_id)
             if running_count >= self._max_active_loops_per_user:
                 raise _quota_exceeded()
@@ -280,148 +272,58 @@ class MessageSubmissionService:
                 session,
                 user_id=user_id,
                 file_ids=file_ids,
-                conversation_id=None,
-                now=now,
-            )
-
-            resolved_title = (
-                title
-                if title is not None
-                else _derive_title(
-                    content,
-                    first_filename=(staged_files[0].filename if staged_files else None),
-                )
-            )
-            conversation = await conversations.create_running_for_user(
-                user_id,
-                CreateConversation(title=resolved_title),
-            )
-            message = await messages.create_user(
-                user_id,
-                conversation.id,
-                CreateUserMessage(
-                    sequence_no=1,
-                    content=content,
-                    client_message_id=client_message_id,
-                ),
-            )
-            turn = await turns.create_running(
-                user_id,
-                conversation.id,
-                CreateTurn(
-                    turn_no=1,
-                    parent_turn_id=None,
-                    request_message_id=message.id,
-                    attempt_no=1,
-                    is_active=True,
-                    provider=self._provider_name,
-                    model=self._model_name,
-                    lease_owner=self._lease_owner,
-                    lease_ttl_seconds=self._lease_ttl_seconds,
-                ),
-            )
-            bound_attachments = await self._bind_staged_files(
-                session,
-                user_id=user_id,
-                file_ids=file_ids,
-                conversation_id=conversation.id,
-                turn_id=turn.id,
-                message_id=message.id,
-                now=now,
-            )
-            return TurnSubmissionResult(
-                conversation=conversation,
-                active_turn_id=turn.id,
-                user_message=message,
-                turn=turn,
-                final_message=None,
-                attachments=bound_attachments,
-                artifacts=(),
-                idempotent_replay=False,
-            )
-
-    async def _persist_existing_conversation_submission(
-        self,
-        *,
-        user_id: int,
-        conversation_id: int,
-        content: str,
-        client_message_id: UUID,
-        file_ids: tuple[int, ...],
-    ) -> TurnSubmissionResult:
-        async with session_scope(self._session_factory) as session:
-            users = UserRepository(session)
-            conversations = ConversationRepository(session)
-            messages = MessageRepository(session)
-            turns = TurnRepository(session)
-
-            if await users.lock_normal_by_id(user_id) is None:
-                raise _current_user_unavailable()
-            conversation = await conversations.lock_normal_for_user(
-                user_id,
-                conversation_id,
-            )
-            if conversation is None:
-                raise _conversation_not_found()
-
-            existing = await messages.find_by_user_client_message_id(
-                user_id,
-                client_message_id,
-            )
-            if existing is not None:
-                return await self._replay_for_existing_conversation(
-                    session,
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    content=content,
-                    file_ids=file_ids,
-                    existing=existing,
-                )
-
-            if conversation.agent_status is AgentStatus.RUNNING:
-                raise _conversation_busy()
-            running_count = await conversations.count_running_for_user(user_id)
-            if running_count >= self._max_active_loops_per_user:
-                raise _quota_exceeded()
-
-            now = datetime.now(UTC)
-            await self._lock_and_validate_staging_files(
-                session,
-                user_id=user_id,
-                file_ids=file_ids,
                 conversation_id=conversation_id,
                 now=now,
             )
 
-            sequence_no = await messages.next_sequence_no_while_conversation_locked(
-                user_id,
-                conversation_id,
-            )
+            if conversation_id is None:
+                resolved_title = (
+                    title
+                    if title is not None
+                    else _derive_title(
+                        content,
+                        first_filename=(staged_files[0].filename if staged_files else None),
+                    )
+                )
+                conversation = await conversations.create_running_for_user(
+                    user_id,
+                    CreateConversation(title=resolved_title),
+                )
+                target_conversation_id = conversation.id
+                sequence_no = 1
+                parent_turn_id: int | None = None
+                turn_no = 1
+            else:
+                target_conversation_id = conversation_id
+                sequence_no = await messages.next_sequence_no_while_conversation_locked(
+                    user_id,
+                    target_conversation_id,
+                )
+                latest_turn = await turns.get_latest_active_for_conversation(
+                    user_id,
+                    target_conversation_id,
+                )
+                parent_turn_id = latest_turn.id if latest_turn is not None else None
+                turn_no = await turns.next_turn_no_while_conversation_locked(
+                    user_id,
+                    target_conversation_id,
+                )
+
             message = await messages.create_user(
                 user_id,
-                conversation_id,
+                target_conversation_id,
                 CreateUserMessage(
                     sequence_no=sequence_no,
                     content=content,
                     client_message_id=client_message_id,
                 ),
             )
-            latest_turn = await turns.get_latest_active_for_conversation(
-                user_id,
-                conversation_id,
-            )
-            turn_no = await turns.next_turn_no_while_conversation_locked(
-                user_id,
-                conversation_id,
-            )
             turn = await turns.create_running(
                 user_id,
-                conversation_id,
+                target_conversation_id,
                 CreateTurn(
                     turn_no=turn_no,
-                    parent_turn_id=(
-                        latest_turn.id if latest_turn is not None else None
-                    ),
+                    parent_turn_id=parent_turn_id,
                     request_message_id=message.id,
                     attempt_no=1,
                     is_active=True,
@@ -435,16 +337,18 @@ class MessageSubmissionService:
                 session,
                 user_id=user_id,
                 file_ids=file_ids,
-                conversation_id=conversation_id,
+                conversation_id=target_conversation_id,
                 turn_id=turn.id,
                 message_id=message.id,
                 now=now,
             )
-            running = await conversations.mark_running(user_id, conversation_id)
-            if running is None:
-                raise _conversation_busy()
+            if conversation_id is not None:
+                running = await conversations.mark_running(user_id, target_conversation_id)
+                if running is None:
+                    raise _conversation_busy()
+                conversation = running
             return TurnSubmissionResult(
-                conversation=running,
+                conversation=conversation,
                 active_turn_id=turn.id,
                 user_message=message,
                 turn=turn,
@@ -517,7 +421,6 @@ class MessageSubmissionService:
         *,
         user_id: int,
         conversation_id: int | None,
-        content: str,
         client_message_id: UUID,
         file_ids: tuple[int, ...],
     ) -> TurnSubmissionResult | None:
@@ -528,84 +431,48 @@ class MessageSubmissionService:
             )
             if existing is None:
                 return None
-            if conversation_id is None:
-                return await self._replay_for_new_conversation(
-                    session,
-                    user_id=user_id,
-                    content=content,
-                    file_ids=file_ids,
-                    existing=existing,
-                )
-            return await self._replay_for_existing_conversation(
+            return await self._replay_existing_message(
                 session,
                 user_id=user_id,
                 conversation_id=conversation_id,
-                content=content,
                 file_ids=file_ids,
                 existing=existing,
             )
 
-    async def _replay_for_new_conversation(
+    async def _replay_existing_message(
         self,
         session: AsyncSession,
         *,
         user_id: int,
-        content: str,
+        conversation_id: int | None,
         file_ids: tuple[int, ...],
         existing: MessageRecord,
     ) -> TurnSubmissionResult:
         if (
             existing.status is not RecordStatus.NORMAL
             or existing.role is not MessageRole.USER
-            or existing.sequence_no != 1
+            or (conversation_id is None and existing.sequence_no != 1)
+            or (conversation_id is not None and existing.conversation_id != conversation_id)
         ):
             raise _client_message_id_conflict()
-        conversations = ConversationRepository(session)
-        conv_with_active = await conversations.get_normal_with_active_turn(
+        target_conversation_id = (
+            existing.conversation_id if conversation_id is None else conversation_id
+        )
+        conv_with_active = await ConversationRepository(session).get_normal_with_active_turn(
             user_id,
-            existing.conversation_id,
+            target_conversation_id,
         )
         if conv_with_active is None:
-            raise _client_message_id_conflict()
+            raise (
+                _client_message_id_conflict()
+                if conversation_id is None
+                else _conversation_not_found()
+            )
         return await self._build_replay_result(
             session,
             user_id=user_id,
             conversation=conv_with_active.conversation,
             active_turn_id=conv_with_active.active_turn_id,
-            content=content,
-            file_ids=file_ids,
-            existing=existing,
-        )
-
-    async def _replay_for_existing_conversation(
-        self,
-        session: AsyncSession,
-        *,
-        user_id: int,
-        conversation_id: int,
-        content: str,
-        file_ids: tuple[int, ...],
-        existing: MessageRecord,
-    ) -> TurnSubmissionResult:
-        if (
-            existing.conversation_id != conversation_id
-            or existing.status is not RecordStatus.NORMAL
-            or existing.role is not MessageRole.USER
-        ):
-            raise _client_message_id_conflict()
-        conversations = ConversationRepository(session)
-        conv_with_active = await conversations.get_normal_with_active_turn(
-            user_id,
-            conversation_id,
-        )
-        if conv_with_active is None:
-            raise _conversation_not_found()
-        return await self._build_replay_result(
-            session,
-            user_id=user_id,
-            conversation=conv_with_active.conversation,
-            active_turn_id=conv_with_active.active_turn_id,
-            content=content,
             file_ids=file_ids,
             existing=existing,
         )
@@ -617,7 +484,6 @@ class MessageSubmissionService:
         user_id: int,
         conversation: ConversationRecord,
         active_turn_id: int | None,
-        content: str,
         file_ids: tuple[int, ...],
         existing: MessageRecord,
     ) -> TurnSubmissionResult:
@@ -630,7 +496,6 @@ class MessageSubmissionService:
                 raise _client_message_id_conflict()
         elif file_ids:
             raise _client_message_id_conflict()
-        del content
         turns = TurnRepository(session)
         messages = MessageRepository(session)
         existing_turn = await turns.get_active_by_request_message_id(

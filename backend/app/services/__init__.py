@@ -21,7 +21,7 @@ from backend.app.services.files import (
     UploadInitSingleResult,
     UploadPartsResult,
 )
-from backend.app.services.loop_recovery import LoopRecoveryError, LoopRecoveryService
+from backend.app.services.loop_recovery import LoopRecoveryService
 from backend.app.services.message_submission import (
     MessageSubmissionService,
     TurnSubmissionResult,
@@ -56,7 +56,6 @@ __all__ = [
     "FilePage",
     "FileReapSummary",
     "FileService",
-    "LoopRecoveryError",
     "LoopRecoveryService",
     "MessageSubmissionService",
     "PersistSandboxFileOutcome",

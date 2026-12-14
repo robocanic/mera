@@ -15,7 +15,6 @@ from backend.app.agent.contracts import (
 from backend.app.agent.middleware._common import (
     AgentFatalError,
     NormalizedToolCall,
-    extract_normalized_tool_calls,
     write_internal_event,
 )
 from backend.app.agent.models import (
@@ -38,7 +37,7 @@ from backend.app.agent.tools.parallel import ParallelToolBatch, ParallelToolCoor
 from backend.app.schemas.file import FileSummary
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 from pydantic import ValidationError
 
@@ -87,13 +86,6 @@ class ToolExecutionMiddleware(AgentMiddleware[AgentState[None], None]):
         self._has_side_effects = has_side_effects
         self._file_service = file_service
         self._pending: dict[str, _PendingToolCall] = {}
-
-    def register_batch(self, message: AIMessage) -> None:
-        normalized = extract_normalized_tool_calls(
-            message,
-            error_factory=ToolExecutionStateError,
-        )
-        self.register_normalized_batch(normalized)
 
     def register_normalized_batch(
         self,

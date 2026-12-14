@@ -13,38 +13,10 @@ from backend.app.db.entities import (
     FileRecord,
 )
 from backend.app.db.models.file import File, FileBindingStatus, FileKind
+from backend.app.db.repositories.mappers import to_file_record
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-
-
-def _to_file_record(row: File) -> FileRecord:
-    return FileRecord(
-        id=row.id,
-        user_id=row.user_id,
-        conversation_id=row.conversation_id,
-        turn_id=row.turn_id,
-        message_id=row.message_id,
-        tool_call_id=row.tool_call_id,
-        kind=row.kind,
-        binding_status=row.binding_status,
-        filename=row.filename,
-        source_path=row.source_path,
-        mime_type=row.mime_type,
-        size_bytes=row.size_bytes,
-        etag=row.etag,
-        sha256=row.sha256,
-        multipart_upload_id=row.multipart_upload_id,
-        storage_provider=row.storage_provider,
-        storage_bucket=row.storage_bucket,
-        object_key=row.object_key,
-        public_url=row.public_url,
-        uploading_expires_at=row.uploading_expires_at,
-        staging_expires_at=row.staging_expires_at,
-        object_deleted_at=row.object_deleted_at,
-        status=row.status,
-        created_at=row.created_at,
-        updated_at=row.updated_at,
-    )
+from sqlalchemy.orm import InstrumentedAttribute
 
 
 class FileRepository:
@@ -93,7 +65,7 @@ class FileRepository:
         self._session.add(row)
         await self._session.flush()
         await self._session.refresh(row)
-        return _to_file_record(row)
+        return to_file_record(row)
 
     async def mark_upload_staging(
         self,
@@ -128,7 +100,7 @@ class FileRepository:
             .returning(File)
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
-        return _to_file_record(row) if row is not None else None
+        return to_file_record(row) if row is not None else None
 
     async def create_artifact(
         self,
@@ -158,7 +130,7 @@ class FileRepository:
         self._session.add(row)
         await self._session.flush()
         await self._session.refresh(row)
-        return _to_file_record(row)
+        return to_file_record(row)
 
     async def attach_message_id_to_artifacts(
         self,
@@ -186,7 +158,7 @@ class FileRepository:
             .returning(File)
         )
         rows = (await self._session.execute(stmt)).scalars().all()
-        by_id = {row.id: _to_file_record(row) for row in rows}
+        by_id = {row.id: to_file_record(row) for row in rows}
         return tuple(by_id[fid] for fid in file_ids if fid in by_id)
 
     async def lock_staging_uploads_for_user(
@@ -211,7 +183,7 @@ class FileRepository:
             .with_for_update()
         )
         rows = (await self._session.execute(stmt)).scalars().all()
-        return tuple(_to_file_record(row) for row in rows)
+        return tuple(to_file_record(row) for row in rows)
 
     async def bind_staging_to_turn(
         self,
@@ -245,7 +217,7 @@ class FileRepository:
             .returning(File)
         )
         rows = (await self._session.execute(stmt)).scalars().all()
-        by_id = {row.id: _to_file_record(row) for row in rows}
+        by_id = {row.id: to_file_record(row) for row in rows}
         return tuple(by_id[fid] for fid in file_ids if fid in by_id)
 
     async def get_normal_for_user(self, user_id: int, file_id: int) -> FileRecord | None:
@@ -255,7 +227,7 @@ class FileRepository:
             File.status == RecordStatus.NORMAL,
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
-        return _to_file_record(row) if row is not None else None
+        return to_file_record(row) if row is not None else None
 
     async def lock_normal_for_user(self, user_id: int, file_id: int) -> FileRecord | None:
         stmt = (
@@ -268,7 +240,7 @@ class FileRepository:
             .with_for_update()
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
-        return _to_file_record(row) if row is not None else None
+        return to_file_record(row) if row is not None else None
 
     async def list_for_conversation(
         self,
@@ -291,7 +263,7 @@ class FileRepository:
             stmt = stmt.where(File.id < cursor.id)
         stmt = stmt.order_by(File.id.desc()).limit(limit)
         rows = (await self._session.execute(stmt)).scalars().all()
-        return tuple(_to_file_record(row) for row in rows)
+        return tuple(to_file_record(row) for row in rows)
 
     async def list_active_for_turns(
         self,
@@ -314,7 +286,7 @@ class FileRepository:
             .order_by(File.id.asc())
         )
         rows = (await self._session.execute(stmt)).scalars().all()
-        return tuple(_to_file_record(row) for row in rows)
+        return tuple(to_file_record(row) for row in rows)
 
     async def list_active_uploads_for_messages(
         self,
@@ -338,7 +310,7 @@ class FileRepository:
             .order_by(File.id.asc())
         )
         rows = (await self._session.execute(stmt)).scalars().all()
-        return tuple(_to_file_record(row) for row in rows)
+        return tuple(to_file_record(row) for row in rows)
 
     async def list_all_bound_upload_ids_for_message(
         self,
@@ -406,7 +378,7 @@ class FileRepository:
             .returning(File)
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
-        return _to_file_record(row) if row is not None else None
+        return to_file_record(row) if row is not None else None
 
     async def soft_delete_for_conversation(
         self,
@@ -421,12 +393,44 @@ class FileRepository:
                 File.user_id == user_id,
                 File.conversation_id == conversation_id,
                 File.status == RecordStatus.NORMAL,
+                File.binding_status == FileBindingStatus.BOUND,
             )
             .values(status=RecordStatus.DELETED, updated_at=now)
             .returning(File)
         )
         rows = (await self._session.execute(stmt)).scalars().all()
-        return tuple(_to_file_record(row) for row in rows)
+        return tuple(to_file_record(row) for row in rows)
+
+    async def _expire_pending_batch(
+        self,
+        *,
+        binding_status: FileBindingStatus,
+        expires_column: InstrumentedAttribute[datetime | None],
+        now: datetime,
+        limit: int,
+    ) -> tuple[FileRecord, ...]:
+        ids_stmt = (
+            select(File.id)
+            .where(
+                File.status == RecordStatus.NORMAL,
+                File.binding_status == binding_status,
+                expires_column <= now,
+            )
+            .order_by(expires_column.asc(), File.id.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        target_ids = tuple((await self._session.execute(ids_stmt)).scalars().all())
+        if not target_ids:
+            return ()
+        upd = (
+            update(File)
+            .where(File.id.in_(target_ids))
+            .values(status=RecordStatus.DELETED, updated_at=now)
+            .returning(File)
+        )
+        rows = (await self._session.execute(upd)).scalars().all()
+        return tuple(to_file_record(row) for row in rows)
 
     async def expire_uploading_batch(
         self,
@@ -434,28 +438,12 @@ class FileRepository:
         now: datetime,
         limit: int,
     ) -> tuple[FileRecord, ...]:
-        ids_stmt = (
-            select(File.id)
-            .where(
-                File.status == RecordStatus.NORMAL,
-                File.binding_status == FileBindingStatus.UPLOADING,
-                File.uploading_expires_at <= now,
-            )
-            .order_by(File.uploading_expires_at.asc(), File.id.asc())
-            .limit(limit)
-            .with_for_update(skip_locked=True)
+        return await self._expire_pending_batch(
+            binding_status=FileBindingStatus.UPLOADING,
+            expires_column=File.uploading_expires_at,
+            now=now,
+            limit=limit,
         )
-        target_ids = tuple((await self._session.execute(ids_stmt)).scalars().all())
-        if not target_ids:
-            return ()
-        upd = (
-            update(File)
-            .where(File.id.in_(target_ids))
-            .values(status=RecordStatus.DELETED, updated_at=now)
-            .returning(File)
-        )
-        rows = (await self._session.execute(upd)).scalars().all()
-        return tuple(_to_file_record(row) for row in rows)
 
     async def expire_staging_batch(
         self,
@@ -463,28 +451,12 @@ class FileRepository:
         now: datetime,
         limit: int,
     ) -> tuple[FileRecord, ...]:
-        ids_stmt = (
-            select(File.id)
-            .where(
-                File.status == RecordStatus.NORMAL,
-                File.binding_status == FileBindingStatus.STAGING,
-                File.staging_expires_at <= now,
-            )
-            .order_by(File.staging_expires_at.asc(), File.id.asc())
-            .limit(limit)
-            .with_for_update(skip_locked=True)
+        return await self._expire_pending_batch(
+            binding_status=FileBindingStatus.STAGING,
+            expires_column=File.staging_expires_at,
+            now=now,
+            limit=limit,
         )
-        target_ids = tuple((await self._session.execute(ids_stmt)).scalars().all())
-        if not target_ids:
-            return ()
-        upd = (
-            update(File)
-            .where(File.id.in_(target_ids))
-            .values(status=RecordStatus.DELETED, updated_at=now)
-            .returning(File)
-        )
-        rows = (await self._session.execute(upd)).scalars().all()
-        return tuple(_to_file_record(row) for row in rows)
 
     async def list_pending_object_deletions(self, *, limit: int) -> tuple[FileRecord, ...]:
         stmt = (
@@ -497,7 +469,7 @@ class FileRepository:
             .limit(limit)
         )
         rows = (await self._session.execute(stmt)).scalars().all()
-        return tuple(_to_file_record(row) for row in rows)
+        return tuple(to_file_record(row) for row in rows)
 
     async def mark_objects_deleted(
         self,
@@ -515,6 +487,28 @@ class FileRepository:
                 File.object_deleted_at.is_(None),
             )
             .values(object_deleted_at=deleted_at, updated_at=deleted_at)
+            .returning(File.id)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return len(rows)
+
+    async def bump_pending_object_deletions(
+        self,
+        *,
+        file_ids: Sequence[int],
+        bumped_at: datetime,
+    ) -> int:
+        """Advance updated_at on failed deletions so poison pills rotate to the back of the queue."""
+        if not file_ids:
+            return 0
+        stmt = (
+            update(File)
+            .where(
+                File.id.in_(tuple(file_ids)),
+                File.status == RecordStatus.DELETED,
+                File.object_deleted_at.is_(None),
+            )
+            .values(updated_at=bumped_at)
             .returning(File.id)
         )
         rows = (await self._session.execute(stmt)).scalars().all()

@@ -120,6 +120,11 @@ class ToolExecutor(BaseToolExecutor):
         if len(serialized.encode("utf-8")) > max_output_bytes:
             return tool_error_result(ToolErrorCode.OUTPUT_TOO_LARGE)
 
+        # Per Phase 2.0 ADR-001, business-level recoverable failures returned as ToolOutput(ok=False)
+        # remain inside the closed JSON envelope with success=True (SSE emits agent.tool.completed;
+        # frontend renders error card styling by inspecting envelope `ok: false`). Only executor/
+        # protocol failures (unknown tool, invalid args, timeout, oversize, unhandled exception)
+        # emit ToolExecutionResult(success=False) and SSE agent.tool.failed.
         return ToolExecutionResult(
             success=True,
             content=serialized,

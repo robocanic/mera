@@ -206,7 +206,8 @@ async def test_per_user_quota_evicts_idle_lru_and_protects_running(
         await service.write_file(
             user_id=user_id, conversation_id=c2, path="f2.txt", content="2"
         )
-        await service.drain_cleanup_tasks()
+        if service._cleanup_tasks:
+            await asyncio.wait(tuple(service._cleanup_tasks), timeout=5.0)
         assert c1_id in provider.destroyed_ids
 
         # Mark c2 as RUNNING; c3 must fail with sandbox_quota_exceeded.
@@ -259,7 +260,8 @@ async def test_in_flight_delete_destroys_newly_created_sandbox(
         with pytest.raises(SandboxError) as exc_info:
             await task
         assert exc_info.value.code is SandboxErrorCode.SANDBOX_UNAVAILABLE
-        await service.drain_cleanup_tasks()
+        if service._cleanup_tasks:
+            await asyncio.wait(tuple(service._cleanup_tasks), timeout=5.0)
         assert provider.live_sandboxes == {}
         assert len(provider.destroyed_ids) == 1
     finally:

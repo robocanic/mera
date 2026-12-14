@@ -3,12 +3,13 @@
 from backend.app.agent import PersistedToolCall, ProviderState
 from backend.app.db.entities import (
     ConversationRecord,
+    FileRecord,
     MessageRecord,
     SandboxRecord,
     TurnRecord,
     UserRecord,
 )
-from backend.app.db.models import Conversation, Message, Sandbox, Turn, User
+from backend.app.db.models import Conversation, File, Message, Sandbox, Turn, User
 from pydantic import SecretStr
 
 
@@ -123,4 +124,34 @@ def to_sandbox_record(model: Sandbox) -> SandboxRecord:
         status=model.status,
         created_at=model.created_at,
         updated_at=model.updated_at,
+    )
+
+
+def to_file_record(row: File) -> FileRecord:
+    return FileRecord(
+        id=row.id,
+        user_id=row.user_id,
+        conversation_id=row.conversation_id,
+        turn_id=row.turn_id,
+        message_id=row.message_id,
+        tool_call_id=row.tool_call_id,
+        kind=row.kind,
+        binding_status=row.binding_status,
+        filename=row.filename,
+        source_path=row.source_path,
+        mime_type=row.mime_type,
+        size_bytes=row.size_bytes,
+        etag=row.etag,
+        sha256=row.sha256,
+        multipart_upload_id=row.multipart_upload_id,
+        storage_provider=row.storage_provider,
+        storage_bucket=row.storage_bucket,
+        object_key=row.object_key,
+        public_url=row.public_url,
+        uploading_expires_at=row.uploading_expires_at,
+        staging_expires_at=row.staging_expires_at,
+        object_deleted_at=row.object_deleted_at,
+        status=row.status,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
     )

@@ -212,7 +212,10 @@ async def _fetch(
         allow_all_public_hosts=allow_all_public_hosts,
     )
     addresses = await _resolve_target(host, port, host_resolver)
-    if not addresses or any(not address.is_global for address in addresses):
+    if not addresses or any(
+        not address.is_global or address.is_reserved or address.is_multicast
+        for address in addresses
+    ):
         raise _WebFetchPolicyError("target_not_public")
 
     if transport_factory is not None:

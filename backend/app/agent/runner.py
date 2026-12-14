@@ -186,56 +186,14 @@ class AgentRunner:
         )
         first_token_at: datetime | None = None
         completed_events_emitted = False
-        lease_lost = False
-        heartbeat_task: asyncio.Task[None] | None = None
-        if self._lease_owner is not None:
-            runner_task = asyncio.current_task()
-            assert runner_task is not None
-
-            async def _lease_heartbeat() -> None:
-                nonlocal lease_lost
-                assert self._lease_owner is not None
-                while True:
-                    await asyncio.sleep(self._lease_heartbeat_interval_seconds)
-                    try:
-                        renewed = await self._persistence.renew_lease(
-                            context,
-                            lease_owner=self._lease_owner,
-                            lease_ttl_seconds=self._lease_ttl_seconds,
-                        )
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:
-                        _LOGGER.warning(
-                            "Agent turn lease renewal failed "
-                            "(conversation_id=%s, turn_id=%s, exception_type=%s)",
-                            context.conversation_id,
-                            context.turn_id,
-                            type(exc).__name__,
-                            extra={
-                                "conversation_id": context.conversation_id,
-                                "turn_id": context.turn_id,
-                                "request_message_id": context.request_message_id,
-                                "exception_type": type(exc).__name__,
-                            },
-                        )
-                        continue
-                    if not renewed:
-                        lease_lost = True
-                        runner_task.cancel()
-                        return
-
-            heartbeat_task = asyncio.create_task(
-                _lease_heartbeat(),
-                name=f"turn-lease-heartbeat-{context.turn_id}",
-            )
-
-        async def _stop_heartbeat() -> None:
-            if heartbeat_task is None:
-                return
-            heartbeat_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await heartbeat_task
+        heartbeat = _LeaseHeartbeat(
+            persistence=self._persistence,
+            context=context,
+            lease_owner=self._lease_owner,
+            interval_seconds=self._lease_heartbeat_interval_seconds,
+            ttl_seconds=self._lease_ttl_seconds,
+        )
+        heartbeat.start()
 
         try:
             await outbound.append(self._loop_started(context))
@@ -404,111 +362,114 @@ class AgentRunner:
                 finished_at=finished_at,
             )
         except asyncio.CancelledError:
-            await _stop_heartbeat()
+            await heartbeat.stop()
             if on_before_complete is not None:
                 on_before_complete()
-            if lease_lost:
+            if heartbeat.lease_lost:
                 _LOGGER.warning(
                     "Agent loop aborted because turn lease was lost "
                     "(conversation_id=%s, turn_id=%s, request_message_id=%s)",
                     context.conversation_id,
                     context.turn_id,
                     context.request_message_id,
-                    extra={
-                        "conversation_id": context.conversation_id,
-                        "turn_id": context.turn_id,
-                        "request_message_id": context.request_message_id,
-                    },
+                    extra=_log_extra(context),
                 )
                 return
             await self._repair_cancelled(context, first_token_at=first_token_at)
             raise
         except Exception as exc:
-            await _stop_heartbeat()
-            code, safe_message = _map_fatal_error(exc)
+            await heartbeat.stop()
+            await self._handle_fatal_error(
+                context=context,
+                exc=exc,
+                outbound=outbound,
+                first_token_at=first_token_at,
+                completed_events_emitted=completed_events_emitted,
+                on_before_complete=on_before_complete,
+            )
+        finally:
+            await heartbeat.stop()
+
+    async def _handle_fatal_error(
+        self,
+        *,
+        context: AgentExecutionContext,
+        exc: Exception,
+        outbound: _OutboundWriter,
+        first_token_at: datetime | None,
+        completed_events_emitted: bool,
+        on_before_complete: Callable[[], None] | None,
+    ) -> None:
+        code, safe_message = _map_fatal_error(exc)
+        _LOGGER.error(
+            "Agent loop failed "
+            "(conversation_id=%s, turn_id=%s, request_message_id=%s, "
+            "error_code=%s, exception_type=%s)",
+            context.conversation_id,
+            context.turn_id,
+            context.request_message_id,
+            code,
+            type(exc).__name__,
+            extra=_log_extra(context, error_code=code, exc=exc),
+        )
+        if on_before_complete is not None:
+            on_before_complete()
+        try:
+            terminal_summary = await self._persistence.fail_and_repair(
+                context,
+                code,
+                safe_message,
+                first_token_at=first_token_at,
+            )
+        except Exception as repair_exc:
             _LOGGER.error(
-                "Agent loop failed "
+                "Agent loop fatal persistence repair failed "
                 "(conversation_id=%s, turn_id=%s, request_message_id=%s, "
                 "error_code=%s, exception_type=%s)",
                 context.conversation_id,
                 context.turn_id,
                 context.request_message_id,
                 code,
-                type(exc).__name__,
-                extra={
-                    "conversation_id": context.conversation_id,
-                    "turn_id": context.turn_id,
-                    "request_message_id": context.request_message_id,
-                    "error_code": code,
-                    "exception_type": type(exc).__name__,
-                },
+                type(repair_exc).__name__,
+                extra=_log_extra(context, error_code=code, exc=repair_exc),
             )
-            if on_before_complete is not None:
-                on_before_complete()
-            try:
-                terminal_summary = await self._persistence.fail_and_repair(
-                    context,
-                    code,
-                    safe_message,
-                    first_token_at=first_token_at,
-                )
-            except Exception as repair_exc:
-                _LOGGER.error(
-                    "Agent loop fatal persistence repair failed "
-                    "(conversation_id=%s, turn_id=%s, request_message_id=%s, "
-                    "error_code=%s, exception_type=%s)",
-                    context.conversation_id,
-                    context.turn_id,
-                    context.request_message_id,
-                    code,
-                    type(repair_exc).__name__,
-                    extra={
-                        "conversation_id": context.conversation_id,
-                        "turn_id": context.turn_id,
-                        "request_message_id": context.request_message_id,
-                        "error_code": code,
-                        "exception_type": type(repair_exc).__name__,
-                    },
-                )
-                raise AgentRunnerFatalError(
-                    "The Agent fatal boundary could not repair persistence."
-                ) from repair_exc
-            if completed_events_emitted:
-                return
-            if terminal_summary is not None:
-                failed_usage = (
-                    TurnUsageResponse.from_domain(terminal_summary.usage)
-                    if terminal_summary.usage is not None
-                    else None
-                )
-                failed_model_calls = terminal_summary.model_calls
-                failed_tool_calls = terminal_summary.tool_calls
-                failed_first_token_at = terminal_summary.first_token_at
-                failed_finished_at = terminal_summary.finished_at
-            else:
-                failed_usage = None
-                failed_model_calls = 0
-                failed_tool_calls = 0
-                failed_first_token_at = first_token_at
-                failed_finished_at = self._clock.now()
-            await outbound.append(
-                self._agent_event(
-                    context,
-                    AgentEventType.LOOP_FAILED,
-                    LoopFailedData(
-                        code=code,
-                        message=safe_message,
-                        usage=failed_usage,
-                        model_calls=failed_model_calls,
-                        tool_calls=failed_tool_calls,
-                        first_token_at=failed_first_token_at,
-                        finished_at=failed_finished_at,
-                    ),
-                    created_at=failed_finished_at,
-                )
+            raise AgentRunnerFatalError(
+                "The Agent fatal boundary could not repair persistence."
+            ) from repair_exc
+        if completed_events_emitted:
+            return
+        if terminal_summary is not None:
+            failed_usage = (
+                TurnUsageResponse.from_domain(terminal_summary.usage)
+                if terminal_summary.usage is not None
+                else None
             )
-        finally:
-            await _stop_heartbeat()
+            failed_model_calls = terminal_summary.model_calls
+            failed_tool_calls = terminal_summary.tool_calls
+            failed_first_token_at = terminal_summary.first_token_at
+            failed_finished_at = terminal_summary.finished_at
+        else:
+            failed_usage = None
+            failed_model_calls = 0
+            failed_tool_calls = 0
+            failed_first_token_at = first_token_at
+            failed_finished_at = self._clock.now()
+        await outbound.append(
+            self._agent_event(
+                context,
+                AgentEventType.LOOP_FAILED,
+                LoopFailedData(
+                    code=code,
+                    message=safe_message,
+                    usage=failed_usage,
+                    model_calls=failed_model_calls,
+                    tool_calls=failed_tool_calls,
+                    first_token_at=failed_first_token_at,
+                    finished_at=failed_finished_at,
+                ),
+                created_at=failed_finished_at,
+            )
+        )
 
     async def _repair_cancelled(
         self,
@@ -532,12 +493,7 @@ class AgentRunner:
                 context.turn_id,
                 context.request_message_id,
                 type(exc).__name__,
-                extra={
-                    "conversation_id": context.conversation_id,
-                    "turn_id": context.turn_id,
-                    "request_message_id": context.request_message_id,
-                    "exception_type": type(exc).__name__,
-                },
+                extra=_log_extra(context, exc=exc),
             )
         except Exception as exc:
             _LOGGER.error(
@@ -547,12 +503,7 @@ class AgentRunner:
                 context.turn_id,
                 context.request_message_id,
                 type(exc).__name__,
-                extra={
-                    "conversation_id": context.conversation_id,
-                    "turn_id": context.turn_id,
-                    "request_message_id": context.request_message_id,
-                    "exception_type": type(exc).__name__,
-                },
+                extra=_log_extra(context, exc=exc),
             )
 
     def _loop_started(
@@ -676,6 +627,92 @@ class AgentRunner:
                 )
             )
         )
+
+
+def _log_extra(
+    context: AgentExecutionContext,
+    *,
+    error_code: str | None = None,
+    exc: BaseException | None = None,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "conversation_id": context.conversation_id,
+        "turn_id": context.turn_id,
+        "request_message_id": context.request_message_id,
+    }
+    if error_code is not None:
+        payload["error_code"] = error_code
+    if exc is not None:
+        payload["exception_type"] = type(exc).__name__
+    return payload
+
+
+class _LeaseHeartbeat:
+    """Manage background turn-lease renewal and self-cancellation on lease loss."""
+
+    def __init__(
+        self,
+        *,
+        persistence: BaseMessagePersistence,
+        context: AgentExecutionContext,
+        lease_owner: str | None,
+        interval_seconds: float,
+        ttl_seconds: float,
+    ) -> None:
+        self._persistence = persistence
+        self._context = context
+        self._lease_owner = lease_owner
+        self._interval_seconds = interval_seconds
+        self._ttl_seconds = ttl_seconds
+        self._task: asyncio.Task[None] | None = None
+        self.lease_lost = False
+
+    def start(self) -> None:
+        if self._lease_owner is None:
+            return
+        runner_task = asyncio.current_task()
+        assert runner_task is not None
+        owner = self._lease_owner
+
+        async def _loop() -> None:
+            while True:
+                await asyncio.sleep(self._interval_seconds)
+                try:
+                    renewed = await self._persistence.renew_lease(
+                        self._context,
+                        lease_owner=owner,
+                        lease_ttl_seconds=self._ttl_seconds,
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    _LOGGER.warning(
+                        "Agent turn lease renewal failed "
+                        "(conversation_id=%s, turn_id=%s, exception_type=%s)",
+                        self._context.conversation_id,
+                        self._context.turn_id,
+                        type(exc).__name__,
+                        extra=_log_extra(self._context, exc=exc),
+                    )
+                    continue
+                if not renewed:
+                    self.lease_lost = True
+                    runner_task.cancel()
+                    return
+
+        self._task = asyncio.create_task(
+            _loop(),
+            name=f"turn-lease-heartbeat-{self._context.turn_id}",
+        )
+
+    async def stop(self) -> None:
+        if self._task is None:
+            return
+        task = self._task
+        self._task = None
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 class _OutboundWriter:

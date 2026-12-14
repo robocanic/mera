@@ -109,3 +109,20 @@ def invalid_file_range(total_size: int) -> AppError:
         message=f"Requested byte range cannot be satisfied (total size: {total_size}).",
         http_status=HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
     )
+
+
+def invalid_cursor() -> AppError:
+    return AppError(
+        code="invalid_cursor",
+        message="The pagination cursor is invalid.",
+        http_status=HTTPStatus.UNPROCESSABLE_ENTITY,
+    )
+
+
+def validate_page_limit(limit: int, *, maximum: int) -> None:
+    if limit <= 0 or limit > maximum:
+        raise AppError(
+            code="invalid_page_size",
+            message=f"limit must be between 1 and {maximum}.",
+            http_status=HTTPStatus.UNPROCESSABLE_ENTITY,
+        )

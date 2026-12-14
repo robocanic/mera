@@ -344,6 +344,18 @@ async def test_submission_binding_idempotency_sandbox_persist_and_reaper(
             await ConversationRepository(session).mark_idle(user_id, res.conversation.id)
         await file_service.delete_file(user_id=user_id, file_id=staged.id)
 
+        # persist_from_sandbox rejects completed (non-running) turn and cleans uploaded object
+        with pytest.raises(AppError) as stale_turn_err:
+            await file_service.persist_from_sandbox(
+                user_id=user_id,
+                conversation_id=res.conversation.id,
+                turn_id=res.turn.id,
+                tool_call_id="call_persist_after_complete",
+                path="out/report.md",
+            )
+        assert stale_turn_err.value.code == "turn_not_found"
+        assert any(k.endswith("/report.md") and k != persisted.file.object_key for k in fake_storage.deleted_keys)
+
         replay = await submission.submit(
             user_id=user_id,
             conversation_id=None,

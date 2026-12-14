@@ -355,9 +355,21 @@ class MessageRepository:
         request_message_id: int | None = None,
         turn_id: int | None = None,
     ) -> tuple[UnmatchedToolCall, ...]:
+        extra_filters: list[str] = []
+        params: dict[str, object] = {
+            "user_id": user_id,
+            "conversation_id": conversation_id,
+        }
+        if request_message_id is not None:
+            extra_filters.append("AND assistant.request_message_id = :request_message_id")
+            params["request_message_id"] = request_message_id
+        if turn_id is not None:
+            extra_filters.append("AND assistant.turn_id = :turn_id")
+            params["turn_id"] = turn_id
+        extra_sql = "\n                    ".join(extra_filters)
         result = await self._session.execute(
             text(
-                """
+                f"""
                 SELECT
                     assistant.id AS assistant_message_id,
                     assistant.request_message_id,
@@ -381,25 +393,12 @@ class MessageRepository:
                     AND assistant.status = 'normal'
                     AND assistant.role = 'assistant'
                     AND assistant.tool_calls IS NOT NULL
-                    AND (
-                        CAST(:request_message_id AS BIGINT) IS NULL
-                        OR assistant.request_message_id =
-                            CAST(:request_message_id AS BIGINT)
-                    )
-                    AND (
-                        CAST(:turn_id AS BIGINT) IS NULL
-                        OR assistant.turn_id = CAST(:turn_id AS BIGINT)
-                    )
+                    {extra_sql}
                     AND tool_message.id IS NULL
                 ORDER BY assistant.sequence_no, tool_call.ordinality
                 """
             ),
-            {
-                "user_id": user_id,
-                "conversation_id": conversation_id,
-                "request_message_id": request_message_id,
-                "turn_id": turn_id,
-            },
+            params,
         )
         calls: list[UnmatchedToolCall] = []
         for row in result.mappings():

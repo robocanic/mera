@@ -224,7 +224,7 @@ class FileRecord(DatabaseModel):
     conversation_id: int | None = Field(default=None, gt=0)
     turn_id: int | None = Field(default=None, gt=0)
     message_id: int | None = Field(default=None, gt=0)
-    tool_call_id: str | None = Field(default=None, max_length=128)
+    tool_call_id: str | None = Field(default=None, max_length=200)
     kind: FileKind
     binding_status: FileBindingStatus
     filename: str = Field(min_length=1, max_length=255)
@@ -262,7 +262,7 @@ class CreateArtifactFile(DatabaseModel):
     conversation_id: int = Field(gt=0)
     turn_id: int = Field(gt=0)
     message_id: int | None = Field(default=None, gt=0)
-    tool_call_id: str = Field(min_length=1, max_length=128)
+    tool_call_id: str = Field(min_length=1, max_length=200)
     filename: str = Field(min_length=1, max_length=255)
     source_path: str | None = Field(default=None, max_length=1024)
     mime_type: str = Field(min_length=1, max_length=255)

@@ -44,11 +44,22 @@ class UserRepository:
         return to_user_record(model) if model is not None else None
 
     async def lock_normal_by_id(self, user_id: int) -> UserRecord | None:
-        """Acquire the first lock in the frozen User -> Conversation order."""
+        """Acquire an exclusive User lock (User -> Conversation order) for quota/delete paths."""
         statement = (
             select(User)
             .where(User.id == user_id, User.status == RecordStatus.NORMAL)
             .with_for_update()
+        )
+        model = await self._session.scalar(statement)
+        return to_user_record(model) if model is not None else None
+
+    async def lock_normal_by_id_shared(self, user_id: int) -> UserRecord | None:
+        """Acquire a shared User lock (FOR SHARE) preventing concurrent user deletion without
+        serializing independent conversations belonging to the same user."""
+        statement = (
+            select(User)
+            .where(User.id == user_id, User.status == RecordStatus.NORMAL)
+            .with_for_update(read=True)
         )
         model = await self._session.scalar(statement)
         return to_user_record(model) if model is not None else None

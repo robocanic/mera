@@ -354,39 +354,26 @@ class SandboxService:
         self._cleanup_tasks.add(task)
         task.add_done_callback(self._on_cleanup_done)
 
-    async def drain_cleanup_tasks(self, *, timeout_seconds: float = 5.0) -> None:
-        """Wait for currently scheduled background destroy tasks to finish."""
-        if not self._cleanup_tasks:
-            return
-        tasks = tuple(self._cleanup_tasks)
-        await asyncio.wait(tasks, timeout=timeout_seconds)
-
     async def reap_once(self, *, batch_size: int = 50) -> int:
         """Run one bounded pass reclaiming stale creating and expired active rows."""
         now = self._now()
         processed = 0
 
-        # 1. Reap stale creating rows whose owner crashed or timed out.
+        # 1. Reap stale creating rows whose owner crashed or timed out (SKIP LOCKED batch).
         async with session_scope(self._session_factory) as session:
-            repo = SandboxRepository(session)
-            stale_creating = await repo.list_stale_creating(now=now, limit=batch_size)
-            for row in stale_creating:
-                await repo.mark_failed(
-                    row.id,
-                    error_code="sandbox_create_timeout",
-                    now=now,
-                )
-                processed += 1
+            stale_failed = await SandboxRepository(session).fail_stale_creating_batch(
+                error_code="sandbox_create_timeout",
+                now=now,
+                limit=batch_size,
+            )
+            processed += len(stale_failed)
 
         # 2. Mark expired active rows destroyed in DB, then destroy remote containers outside tx.
-        expired_targets: list[SandboxRecord] = []
         async with session_scope(self._session_factory) as session:
-            repo = SandboxRepository(session)
-            expired_rows = await repo.list_expired_active(now=now, limit=batch_size)
-            for row in expired_rows:
-                marked = await repo.mark_destroyed(row.id, now=now)
-                if marked is not None:
-                    expired_targets.append(marked)
+            expired_targets = await SandboxRepository(session).destroy_expired_active_batch(
+                now=now,
+                limit=batch_size,
+            )
 
         for row in expired_targets:
             if row.external_sandbox_id is not None:
@@ -434,51 +421,62 @@ class SandboxService:
                 current = await repo.get_current_slot(
                     user_id=user_id, conversation_id=conversation_id
                 )
-                if current is not None:
-                    if current.sandbox_status is SandboxStatus.ACTIVE:
-                        if current.expires_at is not None and current.expires_at <= now:
-                            marked = await repo.mark_destroyed(current.id, now=now)
-                            if marked is not None:
-                                evicted_to_destroy.append(marked)
-                            reset_observed = True
-                            current = None
-                        else:
-                            active_record = current
-                    elif current.sandbox_status is SandboxStatus.CREATING:
-                        if (
-                            current.creating_expires_at is not None
-                            and current.creating_expires_at <= now
-                        ):
-                            await repo.mark_failed(
-                                current.id,
-                                error_code="sandbox_create_timeout",
-                                now=now,
-                            )
-                            current = None
-                        else:
-                            waiting_on_creating = True
+                needs_write_path = False
+                if current is None:
+                    needs_write_path = True
+                elif current.sandbox_status is SandboxStatus.ACTIVE:
+                    if current.expires_at is not None and current.expires_at <= now:
+                        needs_write_path = True
+                    else:
+                        active_record = current
+                elif current.sandbox_status is SandboxStatus.CREATING:
+                    if (
+                        current.creating_expires_at is not None
+                        and current.creating_expires_at <= now
+                    ):
+                        needs_write_path = True
+                    else:
+                        waiting_on_creating = True
 
-                if current is None and active_record is None and not waiting_on_creating:
+                if needs_write_path:
+                    # Strictly enforce User -> Sandbox lock order to prevent AB-BA deadlocks
+                    # against ConversationService.delete (User -> Conversation -> Sandbox).
                     user = await UserRepository(session).lock_normal_by_id(user_id)
                     if user is None:
                         raise SandboxError(SandboxErrorCode.SANDBOX_UNAVAILABLE)
-                    # Validate logical FK & serialize against concurrent conversation delete
-                    # only on the cold create path (active slots are destroyed atomically on delete).
                     conversation = await ConversationRepository(session).get_normal_for_user(
                         user_id, conversation_id
                     )
                     if conversation is None:
                         raise SandboxError(SandboxErrorCode.SANDBOX_UNAVAILABLE)
-                    # Re-check after locking user to avoid race with peer worker.
                     recheck = await repo.get_current_slot(
                         user_id=user_id, conversation_id=conversation_id
                     )
                     if recheck is not None:
                         if recheck.sandbox_status is SandboxStatus.ACTIVE:
-                            active_record = recheck
-                        else:
-                            waiting_on_creating = True
-                    else:
+                            if recheck.expires_at is not None and recheck.expires_at <= now:
+                                marked = await repo.mark_destroyed(recheck.id, now=now)
+                                if marked is not None:
+                                    evicted_to_destroy.append(marked)
+                                reset_observed = True
+                                recheck = None
+                            else:
+                                active_record = recheck
+                        elif recheck.sandbox_status is SandboxStatus.CREATING:
+                            if (
+                                recheck.creating_expires_at is not None
+                                and recheck.creating_expires_at <= now
+                            ):
+                                await repo.mark_failed(
+                                    recheck.id,
+                                    error_code="sandbox_create_timeout",
+                                    now=now,
+                                )
+                                recheck = None
+                            else:
+                                waiting_on_creating = True
+
+                    if recheck is None:
                         active_count = await repo.count_user_slots(user_id)
                         if active_count >= self._settings.max_active_sandboxes_per_user:
                             candidate = await repo.find_evictable_idle_for_user(
@@ -593,13 +591,22 @@ class SandboxService:
 
         now = self._now()
         expires_at = now + timedelta(seconds=self._settings.idle_ttl_seconds)
-        async with session_scope(self._session_factory) as session:
-            activated = await SandboxRepository(session).activate_slot(
-                slot.id,
+        try:
+            async with session_scope(self._session_factory) as session:
+                activated = await SandboxRepository(session).activate_slot(
+                    slot.id,
+                    external_sandbox_id=created_handle.external_sandbox_id,
+                    expires_at=expires_at,
+                    now=now,
+                )
+        except BaseException:
+            self.schedule_destroy(
                 external_sandbox_id=created_handle.external_sandbox_id,
-                expires_at=expires_at,
-                now=now,
             )
+            await self._fail_slot_best_effort(
+                slot.id, error_code=SandboxErrorCode.SANDBOX_UNAVAILABLE.value
+            )
+            raise
 
         if activated is None:
             # Slot was marked destroyed (e.g. conversation deleted) while create was in flight.
@@ -674,25 +681,33 @@ class SandboxService:
                 type(exc).__name__,
             )
 
-        async with session_scope(self._session_factory) as session:
-            repo = SandboxRepository(session)
-            if new_expires_at is not None:
-                await repo.touch_and_renew(
-                    record.id,
-                    expires_at=new_expires_at,
-                    last_used_at=now,
-                )
-            else:
-                await repo.touch_last_used(record.id, last_used_at=now)
+        try:
+            async with session_scope(self._session_factory) as session:
+                repo = SandboxRepository(session)
+                if new_expires_at is not None:
+                    await repo.touch_and_renew(
+                        record.id,
+                        expires_at=new_expires_at,
+                        last_used_at=now,
+                    )
+                else:
+                    await repo.touch_last_used(record.id, last_used_at=now)
+        except Exception as exc:
+            _LOGGER.warning(
+                "Sandbox DB touch/renew failed after operation (sandbox_row_id=%s, exception_type=%s)",
+                record.id,
+                type(exc).__name__,
+            )
 
     async def _fail_slot_best_effort(self, sandbox_id: int, *, error_code: str) -> None:
         with contextlib.suppress(Exception):
-            async with session_scope(self._session_factory) as session:
-                await SandboxRepository(session).mark_failed(
-                    sandbox_id,
-                    error_code=error_code,
-                    now=self._now(),
-                )
+            async with asyncio.timeout(5.0):
+                async with session_scope(self._session_factory) as session:
+                    await SandboxRepository(session).mark_failed(
+                        sandbox_id,
+                        error_code=error_code,
+                        now=self._now(),
+                    )
 
     async def _destroy_remote_best_effort(self, external_sandbox_id: str) -> None:
         try:

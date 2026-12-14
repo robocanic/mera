@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+
 from backend.app.agent.models import AgentExecutionContext
 from backend.app.agent.tools.base import (
     ToolDefinition,
+    ToolHandler,
     ToolOutput,
     ToolOutputRedaction,
 )
@@ -16,6 +19,34 @@ from backend.app.sandbox.contracts import (
 )
 from backend.app.sandbox.service import SandboxService
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
+
+
+def _sandbox_handler[TArgs: BaseModel](
+    args_type: type[TArgs],
+    fn: Callable[[TArgs, AgentExecutionContext], Awaitable[tuple[dict[str, JsonValue], bool]]],
+) -> ToolHandler:
+    """Wrap a typed sandbox tool coroutine with uniform argument checking and error mapping."""
+
+    async def _wrapped(arguments: BaseModel, context: AgentExecutionContext) -> ToolOutput:
+        if not isinstance(arguments, args_type):
+            raise TypeError(f"Expected {args_type.__name__}, got {type(arguments).__name__}")
+        try:
+            payload, sandbox_reset = await fn(arguments, context)
+        except SandboxCommandTimeoutError as exc:
+            return _error_output(
+                exc,
+                details={
+                    "stdout": exc.stdout,
+                    "stderr": exc.stderr,
+                    "truncated": exc.truncated,
+                    "duration_ms": exc.duration_ms,
+                },
+            )
+        except SandboxError as exc:
+            return _error_output(exc)
+        return ToolOutput.success(payload, meta={"sandbox_reset": sandbox_reset})
+
+    return _wrapped
 
 
 class BashArguments(BaseModel):
@@ -92,34 +123,19 @@ def create_sandbox_tools(
     read_max_output = settings.limits.read_max_bytes + 16_384
     search_max_output = 262_144
 
-    async def handle_bash(
-        arguments: BaseModel,
+    async def _exec_bash(
+        arguments: BashArguments,
         context: AgentExecutionContext,
-    ) -> ToolOutput:
-        assert isinstance(arguments, BashArguments)
-        try:
-            outcome = await service.exec_command(
-                user_id=context.user_id,
-                conversation_id=context.conversation_id,
-                command=arguments.command,
-                cwd=arguments.cwd,
-                timeout_seconds=arguments.timeout_seconds,
-            )
-        except SandboxCommandTimeoutError as exc:
-            return _error_output(
-                exc,
-                details={
-                    "stdout": exc.stdout,
-                    "stderr": exc.stderr,
-                    "truncated": exc.truncated,
-                    "duration_ms": exc.duration_ms,
-                },
-            )
-        except SandboxError as exc:
-            return _error_output(exc)
-
+    ) -> tuple[dict[str, JsonValue], bool]:
+        outcome = await service.exec_command(
+            user_id=context.user_id,
+            conversation_id=context.conversation_id,
+            command=arguments.command,
+            cwd=arguments.cwd,
+            timeout_seconds=arguments.timeout_seconds,
+        )
         res = outcome.result
-        return ToolOutput.success(
+        return (
             {
                 "exit_code": res.exit_code,
                 "stdout": res.stdout,
@@ -128,27 +144,22 @@ def create_sandbox_tools(
                 "duration_ms": res.duration_ms,
                 "cwd": res.cwd,
             },
-            meta={"sandbox_reset": outcome.sandbox_reset},
+            outcome.sandbox_reset,
         )
 
-    async def handle_read_file(
-        arguments: BaseModel,
+    async def _exec_read_file(
+        arguments: ReadFileArguments,
         context: AgentExecutionContext,
-    ) -> ToolOutput:
-        assert isinstance(arguments, ReadFileArguments)
-        try:
-            outcome = await service.read_file(
-                user_id=context.user_id,
-                conversation_id=context.conversation_id,
-                path=arguments.path,
-                offset=arguments.offset,
-                limit=arguments.limit,
-            )
-        except SandboxError as exc:
-            return _error_output(exc)
-
+    ) -> tuple[dict[str, JsonValue], bool]:
+        outcome = await service.read_file(
+            user_id=context.user_id,
+            conversation_id=context.conversation_id,
+            path=arguments.path,
+            offset=arguments.offset,
+            limit=arguments.limit,
+        )
         res = outcome.result
-        return ToolOutput.success(
+        return (
             {
                 "path": res.path,
                 "content": res.content,
@@ -157,126 +168,99 @@ def create_sandbox_tools(
                 "total_lines": res.total_lines,
                 "truncated": res.truncated,
             },
-            meta={"sandbox_reset": outcome.sandbox_reset},
+            outcome.sandbox_reset,
         )
 
-    async def handle_write_file(
-        arguments: BaseModel,
+    async def _exec_write_file(
+        arguments: WriteFileArguments,
         context: AgentExecutionContext,
-    ) -> ToolOutput:
-        assert isinstance(arguments, WriteFileArguments)
-        try:
-            outcome = await service.write_file(
-                user_id=context.user_id,
-                conversation_id=context.conversation_id,
-                path=arguments.path,
-                content=arguments.content,
-            )
-        except SandboxError as exc:
-            return _error_output(exc)
-
-        return ToolOutput.success(
-            {
-                "path": outcome.path,
-                "bytes_written": outcome.bytes_written,
-            },
-            meta={"sandbox_reset": outcome.sandbox_reset},
+    ) -> tuple[dict[str, JsonValue], bool]:
+        outcome = await service.write_file(
+            user_id=context.user_id,
+            conversation_id=context.conversation_id,
+            path=arguments.path,
+            content=arguments.content,
+        )
+        return (
+            {"path": outcome.path, "bytes_written": outcome.bytes_written},
+            outcome.sandbox_reset,
         )
 
-    async def handle_edit_file(
-        arguments: BaseModel,
+    async def _exec_edit_file(
+        arguments: EditFileArguments,
         context: AgentExecutionContext,
-    ) -> ToolOutput:
-        assert isinstance(arguments, EditFileArguments)
-        try:
-            outcome = await service.edit_file(
-                user_id=context.user_id,
-                conversation_id=context.conversation_id,
-                path=arguments.path,
-                old_string=arguments.old_string,
-                new_string=arguments.new_string,
-                replace_all=arguments.replace_all,
-            )
-        except SandboxError as exc:
-            return _error_output(exc)
-
-        return ToolOutput.success(
-            {
-                "path": outcome.path,
-                "replacements": outcome.replacements,
-            },
-            meta={"sandbox_reset": outcome.sandbox_reset},
+    ) -> tuple[dict[str, JsonValue], bool]:
+        outcome = await service.edit_file(
+            user_id=context.user_id,
+            conversation_id=context.conversation_id,
+            path=arguments.path,
+            old_string=arguments.old_string,
+            new_string=arguments.new_string,
+            replace_all=arguments.replace_all,
+        )
+        return (
+            {"path": outcome.path, "replacements": outcome.replacements},
+            outcome.sandbox_reset,
         )
 
-    async def handle_glob(
-        arguments: BaseModel,
+    async def _exec_glob(
+        arguments: GlobArguments,
         context: AgentExecutionContext,
-    ) -> ToolOutput:
-        assert isinstance(arguments, GlobArguments)
-        try:
-            outcome = await service.glob(
-                user_id=context.user_id,
-                conversation_id=context.conversation_id,
-                pattern=arguments.pattern,
-                path=arguments.path,
-            )
-        except SandboxError as exc:
-            return _error_output(exc)
-
+    ) -> tuple[dict[str, JsonValue], bool]:
+        outcome = await service.glob(
+            user_id=context.user_id,
+            conversation_id=context.conversation_id,
+            pattern=arguments.pattern,
+            path=arguments.path,
+        )
         res = outcome.result
         matches: list[JsonValue] = [
-            {
-                "path": item.path,
-                "entry_type": item.entry_type,
-                "size_bytes": item.size_bytes,
-            }
+            {"path": item.path, "entry_type": item.entry_type, "size_bytes": item.size_bytes}
             for item in res.matches
         ]
-        return ToolOutput.success(
+        return (
             {
                 "base_path": res.base_path,
                 "matches": matches,
                 "total_matches": res.total_matches,
                 "truncated": res.truncated,
             },
-            meta={"sandbox_reset": outcome.sandbox_reset},
+            outcome.sandbox_reset,
         )
 
-    async def handle_grep(
-        arguments: BaseModel,
+    async def _exec_grep(
+        arguments: GrepArguments,
         context: AgentExecutionContext,
-    ) -> ToolOutput:
-        assert isinstance(arguments, GrepArguments)
-        try:
-            outcome = await service.grep(
-                user_id=context.user_id,
-                conversation_id=context.conversation_id,
-                pattern=arguments.pattern,
-                path=arguments.path,
-                glob=arguments.glob,
-                case_sensitive=arguments.case_sensitive,
-                max_results=arguments.max_results,
-            )
-        except SandboxError as exc:
-            return _error_output(exc)
-
+    ) -> tuple[dict[str, JsonValue], bool]:
+        outcome = await service.grep(
+            user_id=context.user_id,
+            conversation_id=context.conversation_id,
+            pattern=arguments.pattern,
+            path=arguments.path,
+            glob=arguments.glob,
+            case_sensitive=arguments.case_sensitive,
+            max_results=arguments.max_results,
+        )
         res = outcome.result
         matches: list[JsonValue] = [
-            {
-                "path": item.path,
-                "line_number": item.line_number,
-                "line": item.line,
-            }
+            {"path": item.path, "line_number": item.line_number, "line": item.line}
             for item in res.matches
         ]
-        return ToolOutput.success(
+        return (
             {
                 "matches": matches,
                 "total_matches": res.total_matches,
                 "truncated": res.truncated,
             },
-            meta={"sandbox_reset": outcome.sandbox_reset},
+            outcome.sandbox_reset,
         )
+
+    handle_bash = _sandbox_handler(BashArguments, _exec_bash)
+    handle_read_file = _sandbox_handler(ReadFileArguments, _exec_read_file)
+    handle_write_file = _sandbox_handler(WriteFileArguments, _exec_write_file)
+    handle_edit_file = _sandbox_handler(EditFileArguments, _exec_edit_file)
+    handle_glob = _sandbox_handler(GlobArguments, _exec_glob)
+    handle_grep = _sandbox_handler(GrepArguments, _exec_grep)
 
     return (
         ToolDefinition(

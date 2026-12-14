@@ -101,6 +101,18 @@ async def test_s3_provider_presign_uses_presign_endpoint_and_omits_content_lengt
         assert part_url.startswith("https://upload.example.com/mera-files/files/2026/12/abc/video.mp4")
         assert "partNumber=2" in part_url
         assert "uploadId=upload-123" in part_url
+
+        # Verify presign client is reused across subsequent calls rather than rebuilt per part.
+        first_client = provider._cached_presign_client
+        assert first_client is not None
+        part_url_3 = await provider.presign_upload_part(
+            "files/2026/12/abc/video.mp4",
+            upload_id="upload-123",
+            part_number=3,
+            expires_in=600,
+        )
+        assert "partNumber=3" in part_url_3
+        assert provider._cached_presign_client is first_client
     finally:
         await provider.aclose()
 

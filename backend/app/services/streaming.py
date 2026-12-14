@@ -236,20 +236,10 @@ class ConversationEventStore:
                 entries.append(_parse_stream_entry(stream_id, fields))
         return tuple(entries)
 
-    async def refresh_ttl(self) -> None:
-        """Refresh retention without creating a missing stream."""
-        async with asyncio.timeout(self._operation_timeout_seconds):
-            await self._redis.expire(self._key, self._event_ttl_seconds)
-
     async def refresh_ttl_if_exists(self) -> bool:
         """Atomically verify the turn stream exists and extend its TTL in 1 RTT."""
         async with asyncio.timeout(self._operation_timeout_seconds):
             return bool(await self._redis.expire(self._key, self._event_ttl_seconds))
-
-    async def exists(self) -> bool:
-        """Return whether the turn stream currently exists."""
-        async with asyncio.timeout(self._operation_timeout_seconds):
-            return bool(await self._redis.exists(self._key))
 
     async def first_id(self) -> RedisStreamId | None:
         """Return the earliest retained event ID."""
@@ -382,14 +372,19 @@ class ConversationStreamingService:
 
         try:
             while True:
+                read_block_ms = (
+                    0
+                    if state.turn_status is not TurnStatus.RUNNING
+                    else (
+                        current_drain_poll_ms
+                        if pending_done is not None
+                        else block_milliseconds
+                    )
+                )
                 try:
                     entries = await store.read_after(
                         current,
-                        block_milliseconds=(
-                            current_drain_poll_ms
-                            if pending_done is not None
-                            else block_milliseconds
-                        ),
+                        block_milliseconds=read_block_ms,
                     )
                 except CorruptStreamEventError:
                     yield _format_sse_event(
@@ -399,7 +394,7 @@ class ConversationStreamingService:
 
                 now = time.monotonic()
                 if passive_session_is_valid is not None and (
-                    not entries or now >= next_session_check_at
+                    (not entries and pending_done is None) or now >= next_session_check_at
                 ):
                     if not await passive_session_is_valid():
                         return
@@ -410,15 +405,13 @@ class ConversationStreamingService:
                     awaiting_first_event = False
                     cold_start_heartbeats = 0
                     next_ping_at = now + self._heartbeat_seconds
-                    for entry in entries:
-                        current = entry.id
-                        if entry.data == "[DONE]":
-                            pending_done = entry
-                            saw_terminal = True
-                        else:
-                            yield _format_sse_event(entry)
-                            if entry.event == AgentEventType.LOOP_FAILED.value:
-                                saw_terminal = True
+                    chunks, current, pending_done, saw_terminal = _partition_entries(
+                        entries,
+                        current=current,
+                        pending_done=pending_done,
+                    )
+                    for chunk in chunks:
+                        yield chunk
                     if not saw_terminal:
                         continue
 
@@ -430,73 +423,15 @@ class ConversationStreamingService:
                 if latest is None:
                     return
                 if latest.turn_status is not TurnStatus.RUNNING:
-                    # Drain any trailing entries appended after our last read_after before closing.
-                    try:
-                        if not saw_terminal and pending_done is None:
-                            while True:
-                                trailing = await store.read_after(
-                                    current,
-                                    block_milliseconds=0,
-                                )
-                                if not trailing:
-                                    break
-                                for entry in trailing:
-                                    current = entry.id
-                                    if entry.data == "[DONE]":
-                                        pending_done = entry
-                                    else:
-                                        yield _format_sse_event(entry)
-                        terminal_entries = await store.last_entries()
-                    except CorruptStreamEventError:
-                        yield _format_sse_event(
-                            self._reset_entry(latest, StreamResetReason.CORRUPT_EVENT)
-                        )
-                        return
-
-                    if (
-                        latest.turn_status is TurnStatus.FAILED
-                        and not self._has_legal_terminal(
-                            terminal_entries,
-                            turn_status=latest.turn_status,
-                        )
+                    async for chunk in self._drain_and_finalize(
+                        store=store,
+                        latest=latest,
+                        current=current,
+                        pending_done=pending_done,
+                        saw_terminal=saw_terminal,
+                        block_milliseconds=block_milliseconds,
                     ):
-                        # Failure path commits DB before writing loop.failed; allow a brief drain.
-                        try:
-                            late_entries = await store.read_after(
-                                current,
-                                block_milliseconds=min(
-                                    block_milliseconds,
-                                    _MAX_FAILURE_TERMINAL_WAIT_MS,
-                                ),
-                            )
-                            for entry in late_entries:
-                                current = entry.id
-                                if entry.data == "[DONE]":
-                                    pending_done = entry
-                                else:
-                                    yield _format_sse_event(entry)
-                            if late_entries:
-                                terminal_entries = await store.last_entries()
-                        except CorruptStreamEventError:
-                            yield _format_sse_event(
-                                self._reset_entry(latest, StreamResetReason.CORRUPT_EVENT)
-                            )
-                            return
-
-                    if self._has_legal_terminal(
-                        terminal_entries,
-                        turn_status=latest.turn_status,
-                    ):
-                        if (
-                            pending_done is not None
-                            and terminal_entries
-                            and pending_done.id == terminal_entries[-1].id
-                        ):
-                            yield _format_sse_event(pending_done)
-                        return
-                    yield _format_sse_event(
-                        self._reset_entry(latest, StreamResetReason.TERMINAL_STREAM_MISSING)
-                    )
+                        yield chunk
                     return
 
                 if awaiting_first_event:
@@ -536,6 +471,68 @@ class ConversationStreamingService:
             )
             return
 
+    async def _drain_and_finalize(
+        self,
+        *,
+        store: ConversationEventStore,
+        latest: TurnStreamState,
+        current: RedisStreamId,
+        pending_done: RedisStreamEntry | None,
+        saw_terminal: bool,
+        block_milliseconds: int,
+    ) -> AsyncIterator[str]:
+        """Drain trailing Redis entries once DB reports a terminal turn status."""
+        try:
+            if not saw_terminal and pending_done is None:
+                while True:
+                    trailing = await store.read_after(current, block_milliseconds=0)
+                    if not trailing:
+                        break
+                    chunks, current, pending_done, _ = _partition_entries(
+                        trailing,
+                        current=current,
+                        pending_done=pending_done,
+                    )
+                    for chunk in chunks:
+                        yield chunk
+            terminal_entries = await store.last_entries()
+            if (
+                latest.turn_status is TurnStatus.FAILED
+                and not self._has_legal_terminal(
+                    terminal_entries,
+                    turn_status=latest.turn_status,
+                )
+            ):
+                # Failure path commits DB before writing loop.failed; allow a brief drain.
+                late_entries = await store.read_after(
+                    current,
+                    block_milliseconds=min(block_milliseconds, _MAX_FAILURE_TERMINAL_WAIT_MS),
+                )
+                chunks, current, pending_done, _ = _partition_entries(
+                    late_entries,
+                    current=current,
+                    pending_done=pending_done,
+                )
+                for chunk in chunks:
+                    yield chunk
+                if late_entries:
+                    terminal_entries = await store.last_entries()
+        except CorruptStreamEventError:
+            yield _format_sse_event(self._reset_entry(latest, StreamResetReason.CORRUPT_EVENT))
+            return
+
+        if self._has_legal_terminal(terminal_entries, turn_status=latest.turn_status):
+            if (
+                pending_done is not None
+                and terminal_entries
+                and pending_done.id == terminal_entries[-1].id
+            ):
+                yield _format_sse_event(pending_done)
+            return
+        yield _format_sse_event(
+            self._reset_entry(latest, StreamResetReason.TERMINAL_STREAM_MISSING)
+        )
+
     @staticmethod
     def _has_legal_terminal(
         entries: tuple[RedisStreamEntry, ...],
@@ -572,6 +569,27 @@ class ConversationStreamingService:
             event=AgentEventType.STREAM_RESET.value,
             data=envelope.model_dump_json(),
         )
+
+
+def _partition_entries(
+    entries: tuple[RedisStreamEntry, ...],
+    *,
+    current: RedisStreamId,
+    pending_done: RedisStreamEntry | None,
+) -> tuple[list[str], RedisStreamId, RedisStreamEntry | None, bool]:
+    """Format non-terminal SSE entries while holding [DONE] until DB confirms terminal status."""
+    chunks: list[str] = []
+    saw_terminal = False
+    for entry in entries:
+        current = entry.id
+        if entry.data == "[DONE]":
+            pending_done = entry
+            saw_terminal = True
+        else:
+            chunks.append(_format_sse_event(entry))
+            if entry.event == AgentEventType.LOOP_FAILED.value:
+                saw_terminal = True
+    return chunks, current, pending_done, saw_terminal
 
 
 def _stream_key(conversation_id: int, turn_id: int) -> str:

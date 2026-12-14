@@ -46,7 +46,7 @@ from backend.app.agent.middleware import (
     RepositoryMessagePersistence,
     ToolExecutionMiddleware,
 )
-from backend.app.agent.middleware.message_persistence import _persisted_tool_calls
+from backend.app.agent.persistence import _persisted_tool_calls
 from backend.app.agent.providers import OpenAIChatCompletionsAdapter
 from backend.app.agent.runner import AgentRunner, BaseClock
 from backend.app.agent.tools import ParallelToolCoordinator, ToolRegistry

@@ -106,20 +106,6 @@ class Turn(AuditMixin, Base):
             text("turn_no DESC"),
         ),
         Index(
-            "ix_turns_user_conversation_active_parent",
-            "user_id",
-            "conversation_id",
-            "is_active",
-            "parent_turn_id",
-        ),
-        Index(
-            "ix_turns_analytics_created_status_model",
-            "created_at",
-            "turn_status",
-            "provider",
-            "model",
-        ),
-        Index(
             "ix_turns_running_lease_expires",
             "lease_expires_at",
             "id",

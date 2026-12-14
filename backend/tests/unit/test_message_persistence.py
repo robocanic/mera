@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 from backend.app.agent import MessageRole, TurnStatus, TurnUsage
-from backend.app.agent.middleware.message_persistence import (
+from backend.app.agent.persistence import (
     AgentPersistenceError,
     _persisted_tool_calls,
     _to_persisted,

@@ -19,7 +19,7 @@ PREVIOUS_REVISION = "20260809_0002_phase15_auth"
 TURNS_REVISION = "20261205_0003_fix_phase1_turns"
 F8_REVISION = "20261205_0004_fix_phase1_f8_indexes"
 F10_REVISION = "20261205_0005_fix_phase1_f10_backend_hardening"
-HEAD_REVISION = "20261207_0007_phase21_files"
+HEAD_REVISION = "20261213_0008_backend_review_hardening"
 
 
 def _alembic_config(database_url: str) -> Config:
@@ -143,7 +143,6 @@ async def test_required_indexes_and_constraints_exist(database_engine: AsyncEngi
             "ix_conversations_user_status_updated_desc",
             "ix_conversations_running_user",
             "ix_messages_user_conversation_status_sequence",
-            "ix_messages_user_conversation_request_sequence",
             "ix_messages_user_conversation_turn_sequence",
             "uq_messages_user_client_message",
             "uq_messages_turn_tool_call",
@@ -154,10 +153,11 @@ async def test_required_indexes_and_constraints_exist(database_engine: AsyncEngi
             "uq_turns_conversation_running",
             "ix_turns_active_conversation_turn_no_desc",
             "ix_turns_user_conversation_status_turn_no_desc",
-            "ix_turns_user_conversation_active_parent",
-            "ix_turns_analytics_created_status_model",
             "ix_turns_running_lease_expires",
         } <= indexes
+        assert "ix_messages_user_conversation_request_sequence" not in indexes
+        assert "ix_turns_user_conversation_active_parent" not in indexes
+        assert "ix_turns_analytics_created_status_model" not in indexes
         assert "uq_messages_conversation_tool_call" not in indexes
         assert "uq_messages_user_conversation_client_message" not in indexes
 

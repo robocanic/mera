@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
-import json
+import asyncio
+import contextlib
 import logging
 import shlex
 import time
 from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
-from typing import Literal, NoReturn
+from typing import NoReturn
 
 import httpx
 from backend.app.common.config import OpenSandboxConnectionSettings
+from backend.app.sandbox._container_helpers import (
+    build_glob_helper,
+    build_grep_helper,
+    build_prepare_read_helper,
+    build_prepare_write_helper,
+    build_read_slice_helper,
+)
 from backend.app.sandbox.contracts import (
     SandboxCommandTimeoutError,
     SandboxCreateSpec,
@@ -45,279 +53,11 @@ from opensandbox.exceptions import (
 from opensandbox.models.execd import Execution, RunCommandOpts
 from opensandbox.models.filesystem import WriteEntry
 from opensandbox.models.sandboxes import NetworkPolicy, NetworkRule
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 _LOGGER = logging.getLogger(__name__)
 _HELPER_TIMEOUT_SECONDS = 30
-_MAX_GREP_LINE_CHARS = 500
 _MAX_CACHED_CLIENTS = 256
-
-# In-container parameterized helper scripts.
-# All untrusted arguments travel in MERA_HELPER_PAYLOAD (env var) rather than shell syntax,
-# guaranteeing zero command-injection surface across execd v1.1.0+ (which requires str commands).
-_READ_BYTES_SCRIPT = r"""
-import base64, json, os, sys
-p = json.loads(os.environ["MERA_HELPER_PAYLOAD"])
-root = os.path.realpath(p["workspace_root"])
-target = os.path.realpath(p["path"])
-if target != root and not target.startswith(root + os.sep):
-    print(json.dumps({"ok": False, "error_code": "path_outside_workspace"}))
-    sys.exit(0)
-if not os.path.exists(target):
-    print(json.dumps({"ok": False, "error_code": "file_not_found"}))
-    sys.exit(0)
-if not os.path.isfile(target):
-    print(json.dumps({"ok": False, "error_code": "not_a_file"}))
-    sys.exit(0)
-size = os.path.getsize(target)
-if size > p["max_bytes"]:
-    print(json.dumps({"ok": False, "error_code": "file_too_large"}))
-    sys.exit(0)
-with open(target, "rb") as fh:
-    data = fh.read(p["max_bytes"] + 1)
-if len(data) > p["max_bytes"]:
-    print(json.dumps({"ok": False, "error_code": "file_too_large"}))
-    sys.exit(0)
-print(json.dumps({"ok": True, "data_b64": base64.b64encode(data).decode("ascii")}))
-"""
-
-_PREPARE_READ_SCRIPT = r"""
-import json, os, sys
-p = json.loads(os.environ["MERA_HELPER_PAYLOAD"])
-root = os.path.realpath(p["workspace_root"])
-target = os.path.realpath(p["path"])
-if target != root and not target.startswith(root + os.sep):
-    print(json.dumps({"ok": False, "error_code": "path_outside_workspace"}))
-    sys.exit(0)
-if not os.path.exists(target):
-    print(json.dumps({"ok": False, "error_code": "file_not_found"}))
-    sys.exit(0)
-if not os.path.isfile(target):
-    print(json.dumps({"ok": False, "error_code": "not_a_file"}))
-    sys.exit(0)
-size = os.path.getsize(target)
-if size > int(p["max_bytes"]):
-    print(json.dumps({"ok": False, "error_code": "file_too_large"}))
-    sys.exit(0)
-print(json.dumps({"ok": True, "resolved_path": target}))
-"""
-
-_PREPARE_WRITE_SCRIPT = r"""
-import json, os, sys
-p = json.loads(os.environ["MERA_HELPER_PAYLOAD"])
-root = os.path.realpath(p["workspace_root"])
-raw_target = p["path"]
-parent = os.path.dirname(raw_target)
-os.makedirs(parent, exist_ok=True)
-real_parent = os.path.realpath(parent)
-if real_parent != root and not real_parent.startswith(root + os.sep):
-    print(json.dumps({"ok": False, "error_code": "path_outside_workspace"}))
-    sys.exit(0)
-target = os.path.join(real_parent, os.path.basename(raw_target))
-if os.path.islink(target) or os.path.exists(target):
-    real_target = os.path.realpath(target)
-    if real_target != root and not real_target.startswith(root + os.sep):
-        print(json.dumps({"ok": False, "error_code": "path_outside_workspace"}))
-        sys.exit(0)
-    if os.path.isdir(real_target):
-        print(json.dumps({"ok": False, "error_code": "not_a_file"}))
-        sys.exit(0)
-    target = real_target
-print(json.dumps({"ok": True, "resolved_path": target}))
-"""
-
-_READ_SLICE_SCRIPT = r"""
-import json, os, sys
-p = json.loads(os.environ["MERA_HELPER_PAYLOAD"])
-root = os.path.realpath(p["workspace_root"])
-target = os.path.realpath(p["path"])
-if target != root and not target.startswith(root + os.sep):
-    print(json.dumps({"ok": False, "error_code": "path_outside_workspace"}))
-    sys.exit(0)
-if not os.path.exists(target):
-    print(json.dumps({"ok": False, "error_code": "file_not_found"}))
-    sys.exit(0)
-if not os.path.isfile(target):
-    print(json.dumps({"ok": False, "error_code": "not_a_file"}))
-    sys.exit(0)
-with open(target, "rb") as fh:
-    sample = fh.read(8192)
-    if b"\x00" in sample:
-        print(json.dumps({"ok": False, "error_code": "binary_file_not_supported"}))
-        sys.exit(0)
-offset = int(p["offset"])
-limit = int(p["limit"])
-max_bytes = int(p["max_bytes"])
-lines_out = []
-used_bytes = 0
-total_lines = 0
-truncated = False
-start_line = 0
-end_line = 0
-try:
-    with open(target, "rb") as fh:
-        for idx, raw_line in enumerate(fh, start=1):
-            if b"\x00" in raw_line:
-                print(json.dumps({"ok": False, "error_code": "binary_file_not_supported"}))
-                sys.exit(0)
-            decoded = raw_line.decode("utf-8").rstrip("\r\n")
-            total_lines = idx
-            if idx < offset:
-                continue
-            if idx >= offset + limit:
-                truncated = True
-                continue
-            entry = f"{idx}|{decoded}"
-            piece = entry if not lines_out else "\n" + entry
-            piece_len = len(piece.encode("utf-8"))
-            if used_bytes + piece_len > max_bytes:
-                truncated = True
-                continue
-            if not lines_out:
-                start_line = idx
-            lines_out.append(entry)
-            used_bytes += piece_len
-            end_line = idx
-except UnicodeDecodeError:
-    print(json.dumps({"ok": False, "error_code": "binary_file_not_supported"}))
-    sys.exit(0)
-rel = os.path.relpath(target, root).replace(os.sep, "/")
-print(json.dumps({
-    "ok": True,
-    "path": rel,
-    "content": "\n".join(lines_out),
-    "start_line": start_line,
-    "end_line": end_line,
-    "total_lines": total_lines,
-    "truncated": truncated,
-}))
-"""
-
-_GLOB_SCRIPT = r"""
-import fnmatch, json, os, sys
-p = json.loads(os.environ["MERA_HELPER_PAYLOAD"])
-root = os.path.realpath(p["workspace_root"])
-base = os.path.realpath(p["base_path"])
-if base != root and not base.startswith(root + os.sep):
-    print(json.dumps({"ok": False, "error_code": "path_outside_workspace"}))
-    sys.exit(0)
-if not os.path.exists(base):
-    print(json.dumps({"ok": False, "error_code": "file_not_found"}))
-    sys.exit(0)
-if not os.path.isdir(base):
-    print(json.dumps({"ok": False, "error_code": "not_a_directory"}))
-    sys.exit(0)
-pattern = p["pattern"]
-max_results = int(p["max_results"])
-matches = []
-for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
-    dirnames.sort()
-    filenames.sort()
-    for name in filenames:
-        full = os.path.join(dirpath, name)
-        if os.path.islink(full):
-            real_full = os.path.realpath(full)
-            if real_full != root and not real_full.startswith(root + os.sep):
-                continue
-        rel_base = os.path.relpath(full, base).replace(os.sep, "/")
-        matched = (
-            fnmatch.fnmatchcase(rel_base, pattern)
-            or (pattern.startswith("**/") and fnmatch.fnmatchcase(rel_base, pattern[3:]))
-            or ("/" not in pattern and fnmatch.fnmatchcase(name, pattern))
-        )
-        if matched:
-            try:
-                size = os.path.getsize(full)
-            except OSError:
-                continue
-            rel_root = os.path.relpath(full, root).replace(os.sep, "/")
-            matches.append({"path": rel_root, "entry_type": "file", "size_bytes": size})
-base_rel = "." if base == root else os.path.relpath(base, root).replace(os.sep, "/")
-print(json.dumps({
-    "ok": True,
-    "base_path": base_rel,
-    "matches": matches[:max_results],
-    "total_matches": len(matches),
-    "truncated": len(matches) > max_results,
-}))
-"""
-
-_GREP_SCRIPT = r"""
-import fnmatch, json, os, re, sys
-p = json.loads(os.environ["MERA_HELPER_PAYLOAD"])
-root = os.path.realpath(p["workspace_root"])
-target = os.path.realpath(p["target_path"])
-if target != root and not target.startswith(root + os.sep):
-    print(json.dumps({"ok": False, "error_code": "path_outside_workspace"}))
-    sys.exit(0)
-if not os.path.exists(target):
-    print(json.dumps({"ok": False, "error_code": "file_not_found"}))
-    sys.exit(0)
-flags = 0 if p["case_sensitive"] else re.IGNORECASE
-try:
-    regex = re.compile(p["pattern"], flags)
-except re.error:
-    print(json.dumps({"ok": False, "error_code": "invalid_pattern"}))
-    sys.exit(0)
-glob_pat = p["glob"]
-max_results = int(p["max_results"])
-max_line_chars = int(p["max_line_chars"])
-candidates = []
-if os.path.isfile(target):
-    candidates.append(target)
-else:
-    for dirpath, dirnames, filenames in os.walk(target, followlinks=False):
-        dirnames.sort()
-        filenames.sort()
-        for name in filenames:
-            full = os.path.join(dirpath, name)
-            if os.path.islink(full):
-                real_full = os.path.realpath(full)
-                if real_full != root and not real_full.startswith(root + os.sep):
-                    continue
-            candidates.append(full)
-matches = []
-total = 0
-for full in candidates:
-    rel = os.path.relpath(full, root).replace(os.sep, "/")
-    if glob_pat is not None:
-        base_name = os.path.basename(rel)
-        if not (
-            fnmatch.fnmatchcase(rel, glob_pat)
-            or (glob_pat.startswith("**/") and fnmatch.fnmatchcase(rel, glob_pat[3:]))
-            or ("/" not in glob_pat and fnmatch.fnmatchcase(base_name, glob_pat))
-        ):
-            continue
-    try:
-        with open(full, "rb") as fh:
-            head = fh.read(4096)
-            if b"\x00" in head:
-                continue
-            fh.seek(0)
-            for idx, raw_line in enumerate(fh, start=1):
-                if b"\x00" in raw_line:
-                    break
-                try:
-                    line = raw_line.decode("utf-8").rstrip("\r\n")
-                except UnicodeDecodeError:
-                    break
-                if regex.search(line):
-                    total += 1
-                    if len(matches) < max_results:
-                        matches.append({
-                            "path": rel,
-                            "line_number": idx,
-                            "line": line[:max_line_chars],
-                        })
-    except OSError:
-        continue
-print(json.dumps({
-    "ok": True,
-    "matches": matches,
-    "total_matches": total,
-    "truncated": total > max_results,
-}))
-"""
 
 
 class _HelperBaseResponse(BaseModel):
@@ -327,12 +67,9 @@ class _HelperBaseResponse(BaseModel):
     error_code: str | None = None
 
 
-class _ReadBytesResponse(_HelperBaseResponse):
-    data_b64: str | None = None
-
-
-class _PrepareWriteResponse(_HelperBaseResponse):
+class _PreparedPathResponse(_HelperBaseResponse):
     resolved_path: str | None = None
+    size_bytes: int | None = None
 
 
 class _ReadSliceResponse(_HelperBaseResponse):
@@ -344,31 +81,15 @@ class _ReadSliceResponse(_HelperBaseResponse):
     truncated: bool = False
 
 
-class _GlobMatchItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    path: str
-    entry_type: Literal["file", "directory"]
-    size_bytes: int = Field(ge=0)
-
-
 class _GlobResponse(_HelperBaseResponse):
     base_path: str = "."
-    matches: tuple[_GlobMatchItem, ...] = ()
+    matches: tuple[SandboxFileMatch, ...] = ()
     total_matches: int = 0
     truncated: bool = False
 
 
-class _GrepMatchItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    path: str
-    line_number: int = Field(ge=1)
-    line: str
-
-
 class _GrepResponse(_HelperBaseResponse):
-    matches: tuple[_GrepMatchItem, ...] = ()
+    matches: tuple[SandboxGrepMatch, ...] = ()
     total_matches: int = 0
     truncated: bool = False
 
@@ -384,98 +105,6 @@ def build_network_policy(policy: SandboxNetworkPolicy) -> NetworkPolicy | None:
         for domain in policy.allowed_domains
     ]
     return NetworkPolicy(default_action="deny", egress=rules)
-
-
-def build_read_bytes_helper(
-    *, workspace_root: str, path: str, max_bytes: int
-) -> tuple[str, str]:
-    payload = json.dumps(
-        {"workspace_root": workspace_root, "path": path, "max_bytes": max_bytes},
-        separators=(",", ":"),
-    )
-    return _READ_BYTES_SCRIPT, payload
-
-
-def build_prepare_read_helper(
-    *, workspace_root: str, path: str, max_bytes: int
-) -> tuple[str, str]:
-    payload = json.dumps(
-        {"workspace_root": workspace_root, "path": path, "max_bytes": max_bytes},
-        separators=(",", ":"),
-    )
-    return _PREPARE_READ_SCRIPT, payload
-
-
-def build_prepare_write_helper(*, workspace_root: str, path: str) -> tuple[str, str]:
-    payload = json.dumps(
-        {"workspace_root": workspace_root, "path": path},
-        separators=(",", ":"),
-    )
-    return _PREPARE_WRITE_SCRIPT, payload
-
-
-def build_read_slice_helper(
-    *,
-    workspace_root: str,
-    path: str,
-    offset: int,
-    limit: int,
-    max_bytes: int,
-) -> tuple[str, str]:
-    payload = json.dumps(
-        {
-            "workspace_root": workspace_root,
-            "path": path,
-            "offset": offset,
-            "limit": limit,
-            "max_bytes": max_bytes,
-        },
-        separators=(",", ":"),
-    )
-    return _READ_SLICE_SCRIPT, payload
-
-
-def build_glob_helper(
-    *,
-    workspace_root: str,
-    base_path: str,
-    pattern: str,
-    max_results: int,
-) -> tuple[str, str]:
-    payload = json.dumps(
-        {
-            "workspace_root": workspace_root,
-            "base_path": base_path,
-            "pattern": pattern,
-            "max_results": max_results,
-        },
-        separators=(",", ":"),
-    )
-    return _GLOB_SCRIPT, payload
-
-
-def build_grep_helper(
-    *,
-    workspace_root: str,
-    target_path: str,
-    pattern: str,
-    glob: str | None,
-    case_sensitive: bool,
-    max_results: int,
-) -> tuple[str, str]:
-    payload = json.dumps(
-        {
-            "workspace_root": workspace_root,
-            "target_path": target_path,
-            "pattern": pattern,
-            "glob": glob,
-            "case_sensitive": case_sensitive,
-            "max_results": max_results,
-            "max_line_chars": _MAX_GREP_LINE_CHARS,
-        },
-        separators=(",", ":"),
-    )
-    return _GREP_SCRIPT, payload
 
 
 def map_sdk_exception(exc: Exception) -> SandboxError:
@@ -577,13 +206,18 @@ class OpenSandboxProvider:
                 opts=RunCommandOpts(timeout=timedelta(seconds=_HELPER_TIMEOUT_SECONDS)),
             )
             sandbox_id = client.id
-        except SandboxException as exc:
+        except BaseException as exc:
             try:
-                await client.kill()
+                async with asyncio.timeout(5.0):
+                    await client.kill()
             except Exception:
                 _LOGGER.warning("Failed to kill partially initialized OpenSandbox")
-            await client.close()
-            raise map_sdk_exception(exc) from exc
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(5.0):
+                    await client.close()
+            if isinstance(exc, SandboxException):
+                raise map_sdk_exception(exc) from exc
+            raise
 
         self._cache_client(sandbox_id, client)
         return SandboxHandle(
@@ -714,15 +348,24 @@ class OpenSandboxProvider:
                 workspace_root=handle.workspace_root,
                 script=script,
                 payload=payload,
-                response_cls=_PrepareWriteResponse,
+                response_cls=_PreparedPathResponse,
             )
             if not parsed.ok or parsed.resolved_path is None:
                 raise _raise_helper_error(parsed.error_code)
-            raw = await client.files.read_bytes(
-                parsed.resolved_path,
-                offset=0,
-                limit=max_bytes + 1,
-            )
+            if parsed.size_bytes == 0:
+                return b""
+            # OpenSandbox `offset`/`limit` are 1-based line numbers for text slicing;
+            # use HTTP byte `range_header` for binary-safe byte-bounded reads.
+            try:
+                raw = await client.files.read_bytes(
+                    parsed.resolved_path,
+                    range_header=f"bytes=0-{max_bytes}",
+                )
+            except SandboxApiException as exc:
+                if exc.status_code == 416:
+                    # RFC 9110: bytes=0-N is unsatisfiable only if the file shrank to 0 bytes.
+                    return b""
+                raise
         except SandboxException as exc:
             await self._handle_operation_error(
                 handle.external_sandbox_id,
@@ -750,7 +393,7 @@ class OpenSandboxProvider:
                 workspace_root=handle.workspace_root,
                 script=script,
                 payload=payload,
-                response_cls=_PrepareWriteResponse,
+                response_cls=_PreparedPathResponse,
             )
             if not parsed.ok or parsed.resolved_path is None:
                 raise _raise_helper_error(parsed.error_code)
@@ -804,14 +447,7 @@ class OpenSandboxProvider:
             raise _raise_helper_error(parsed.error_code)
         return SandboxGlobResult(
             base_path=parsed.base_path,
-            matches=tuple(
-                SandboxFileMatch(
-                    path=item.path,
-                    entry_type=item.entry_type,
-                    size_bytes=item.size_bytes,
-                )
-                for item in parsed.matches
-            ),
+            matches=parsed.matches,
             total_matches=parsed.total_matches,
             truncated=parsed.truncated,
         )
@@ -833,14 +469,7 @@ class OpenSandboxProvider:
         if not parsed.ok:
             raise _raise_helper_error(parsed.error_code)
         return SandboxGrepResult(
-            matches=tuple(
-                SandboxGrepMatch(
-                    path=item.path,
-                    line_number=item.line_number,
-                    line=item.line,
-                )
-                for item in parsed.matches
-            ),
+            matches=parsed.matches,
             total_matches=parsed.total_matches,
             truncated=parsed.truncated,
         )

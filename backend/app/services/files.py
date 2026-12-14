@@ -14,7 +14,7 @@ from http import HTTPStatus
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Literal
 
-from backend.app.agent import AgentStatus
+from backend.app.agent import AgentStatus, TurnStatus
 from backend.app.common.config import StorageSettings
 from backend.app.common.errors import AppError
 from backend.app.db import (
@@ -27,6 +27,7 @@ from backend.app.db import (
     FileKind,
     FileRecord,
     FileRepository,
+    TurnRepository,
     UserRepository,
     read_only_scope,
     session_scope,
@@ -42,6 +43,7 @@ from backend.app.services.errors import (
     file_upload_incomplete,
     invalid_file_range,
     storage_unavailable,
+    turn_not_found,
 )
 from backend.app.storage import (
     CompletedUploadPart,
@@ -407,12 +409,20 @@ class FileService:
                     parts=parts,
                 )
             except StorageError as exc:
-                if exc.code in {
-                    StorageErrorCode.UPLOAD_NOT_FOUND,
-                    StorageErrorCode.INVALID_MULTIPART,
-                }:
+                if exc.code is StorageErrorCode.UPLOAD_NOT_FOUND:
+                    # Idempotent recovery: S3 may have completed the merge before a transient
+                    # failure prevented our DB transition on an earlier attempt.
+                    try:
+                        existing_head = await self._storage.head_object(record.object_key)
+                    except StorageError as head_exc:
+                        raise storage_unavailable() from head_exc
+                    if existing_head is None:
+                        raise file_upload_incomplete() from exc
+                    head = existing_head
+                elif exc.code is StorageErrorCode.INVALID_MULTIPART:
                     raise file_upload_incomplete() from exc
-                raise storage_unavailable() from exc
+                else:
+                    raise storage_unavailable() from exc
         else:
             try:
                 fetched_head = await self._storage.head_object(record.object_key)
@@ -554,6 +564,22 @@ class FileService:
 
         try:
             async with session_scope(self._session_factory) as session:
+                user = await UserRepository(session).lock_normal_by_id(user_id)
+                if user is None:
+                    raise current_user_unavailable()
+                conversation = await ConversationRepository(session).lock_normal_for_user(
+                    user_id,
+                    conversation_id,
+                )
+                if conversation is None:
+                    raise conversation_not_found()
+                turn = await TurnRepository(session).get_normal_for_user(
+                    user_id,
+                    conversation_id,
+                    turn_id,
+                )
+                if turn is None or turn.turn_status is not TurnStatus.RUNNING:
+                    raise turn_not_found()
                 repo = FileRepository(session)
                 if (
                     await repo.count_active_for_conversation(user_id, conversation_id)
@@ -762,6 +788,7 @@ class FileService:
 
     async def _delete_remote_objects(self, records: Sequence[FileRecord]) -> int:
         cleaned_ids: list[int] = []
+        failed_ids: list[int] = []
         for record in records:
             try:
                 if record.multipart_upload_id is not None:
@@ -772,18 +799,25 @@ class FileService:
                 await self._storage.delete_object(record.object_key)
                 cleaned_ids.append(record.id)
             except Exception as exc:
+                failed_ids.append(record.id)
                 _LOGGER.warning(
                     "Deferred file object deletion failed for file_id=%s (%s)",
                     record.id,
                     type(exc).__name__,
                 )
-        if not cleaned_ids:
+        if not cleaned_ids and not failed_ids:
             return 0
+        now = self._now()
         async with session_scope(self._session_factory) as session:
-            return await FileRepository(session).mark_objects_deleted(
-                file_ids=cleaned_ids,
-                deleted_at=self._now(),
+            repo = FileRepository(session)
+            marked = (
+                await repo.mark_objects_deleted(file_ids=cleaned_ids, deleted_at=now)
+                if cleaned_ids
+                else 0
             )
+            if failed_ids:
+                await repo.bump_pending_object_deletions(file_ids=failed_ids, bumped_at=now)
+            return marked
 
     async def reap_once(self) -> FileReapSummary:
         now = self._now()

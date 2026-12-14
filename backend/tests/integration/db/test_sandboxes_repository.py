@@ -221,8 +221,9 @@ async def test_lru_eviction_skips_running_conversations_and_reaper_queries(
         assert evictable is not None
         assert evictable.id == s2.id
 
-        expired = await repo.list_expired_active(now=now, limit=10)
+        expired = await repo.destroy_expired_active_batch(now=now, limit=10)
         assert [row.id for row in expired] == [s2.id]
+        assert expired[0].sandbox_status is SandboxStatus.DESTROYED
 
         marked = await repo.mark_destroyed_for_conversation(
             user_id=user_id, conversation_id=c_new_idle, now=now
