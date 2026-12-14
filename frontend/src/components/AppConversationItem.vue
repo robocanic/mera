@@ -77,7 +77,7 @@ function handleMenuCommand(command: string | number | object): void {
         ref="titleInput"
         v-model="titleDraft"
         maxlength="120"
-        @keydown.esc.prevent="cancelRename"
+        @keydown.esc.prevent.stop="cancelRename"
         @blur="commitRename"
       />
     </form>

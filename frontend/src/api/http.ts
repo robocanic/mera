@@ -66,6 +66,10 @@ export function configureBrowserApiAuthentication(
   browserCsrfRefresher = context.refreshCsrfToken;
 }
 
+export function notifyBrowserUnauthorized(): Promise<void> {
+  return browserUnauthorizedHandler();
+}
+
 export class ApiClient implements FilesApi {
   readonly #authApi: AuthApi;
   readonly #conversationsApi: ConversationsApi;

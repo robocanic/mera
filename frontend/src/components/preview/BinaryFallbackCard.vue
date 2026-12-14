@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { Download, File as FileIcon } from "@lucide/vue";
 
 import type { FileSummary } from "@/types";
+import { formatBytes } from "@/utils/format";
 
 const props = withDefaults(
   defineProps<{
@@ -15,19 +16,14 @@ const props = withDefaults(
   },
 );
 
-const sizeText = computed(() => {
-  const bytes = props.file.size_bytes;
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-});
+const sizeText = computed(() => formatBytes(props.file.size_bytes));
 
 const shaPrefix = computed(() =>
   props.file.sha256 !== null ? props.file.sha256.slice(0, 12) : null,
+);
+
+const hasTechDetails = computed(
+  () => shaPrefix.value !== null || props.file.source_path !== null,
 );
 </script>
 
@@ -47,15 +43,7 @@ const shaPrefix = computed(() =>
       </div>
       <div>
         <dt>大小</dt>
-        <dd>{{ sizeText }}</dd>
-      </div>
-      <div v-if="shaPrefix !== null">
-        <dt>SHA-256</dt>
-        <dd><code>{{ shaPrefix }}…</code></dd>
-      </div>
-      <div v-if="props.file.source_path !== null">
-        <dt>来源路径</dt>
-        <dd><code>{{ props.file.source_path }}</code></dd>
+        <dd class="preview-binary__num">{{ sizeText }}</dd>
       </div>
     </dl>
     <a
@@ -67,5 +55,18 @@ const shaPrefix = computed(() =>
       <Download :size="15" :stroke-width="1.9" aria-hidden="true" />
       <span>下载文件</span>
     </a>
+    <details v-if="hasTechDetails" class="preview-binary__tech">
+      <summary>技术详情</summary>
+      <dl class="preview-binary__tech-list">
+        <div v-if="shaPrefix !== null">
+          <dt>SHA-256</dt>
+          <dd><code>{{ shaPrefix }}…</code></dd>
+        </div>
+        <div v-if="props.file.source_path !== null">
+          <dt>来源路径</dt>
+          <dd><code>{{ props.file.source_path }}</code></dd>
+        </div>
+      </dl>
+    </details>
   </div>
 </template>

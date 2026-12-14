@@ -642,6 +642,103 @@ describe("Turn-First store & stream orchestration", () => {
     expect(store.connectionState).toBe("disconnected");
     expect(store.stream?.phase).toBe("reset");
   });
+
+  it("resets loadingMessages and keeps retry + LRU eviction working when switching conversations mid-hydration", async () => {
+    const golden = loadHttpGolden();
+    const convA = parseEntityId("123", "conv A");
+    const convB = parseEntityId("124", "conv B");
+    const turnListA = parseTurnListResponse(golden.turn_list);
+    const turnMessagesA = parseTurnMessagesResponse(golden.turn_messages);
+    const turnListB = {
+      ...turnListA,
+      items: [],
+      next_cursor: null,
+      active_turn_id: null,
+    };
+
+    const pendingMessagesA = deferred<typeof turnMessagesA>();
+    const turns = useTurnStore();
+    const apiA = {
+      listTurns: vi.fn().mockResolvedValue(turnListA),
+      listTurnMessages: vi
+        .fn()
+        .mockImplementationOnce(() => pendingMessagesA.promise)
+        .mockResolvedValue(turnMessagesA),
+    } as unknown as ApiClient;
+    const apiB = {
+      listTurns: vi.fn().mockResolvedValue(turnListB),
+      listTurnMessages: vi.fn().mockResolvedValue({ items: [] }),
+    } as unknown as ApiClient;
+
+    await turns.loadLatest(convA, apiA);
+    // Switch to convB while convA's hydrateTurnMessages is still in flight
+    await turns.loadLatest(convB, apiB);
+    pendingMessagesA.resolve(turnMessagesA);
+    await flushPromises();
+
+    // Bucket A must not be permanently stuck in loadingMessages=true
+    expect(turns.buckets[convA]?.loadingMessages).toBe(false);
+
+    // Retry must not deadlock if messages weren't hydrated
+    if (!turns.forConversation(convA)[0]?.messagesLoaded) {
+      await turns.retryHydrateTurnMessages(convA, apiA);
+    }
+    expect(turns.forConversation(convA)[0]?.messagesLoaded).toBe(true);
+
+    // Verify bucket A is eligible for LRU eviction once 10+ other conversations are opened
+    for (let i = 200; i < 212; i += 1) {
+      const otherId = parseEntityId(String(i), `conv ${i}`);
+      await turns.loadLatest(otherId, apiB);
+    }
+    expect(turns.buckets[convA]).toBeUndefined();
+  });
+
+  it("resets loadingMessages when a newer loadLatest supersedes an in-flight hydrateTurnMessages on the same conversation", async () => {
+    const golden = loadHttpGolden();
+    const turns = useTurnStore();
+    const convA = parseEntityId("123", "conv A");
+
+    const slowMessages = deferred<{ status: number; body: string }>();
+    let listTurnsCalls = 0;
+    const api = new ApiClient({
+      request: async (req) => {
+        if (req.url.includes("/messages")) {
+          const response = await slowMessages.promise;
+          return {
+            status: response.status,
+            headers: { "content-type": "application/json" },
+            body: response.body,
+          };
+        }
+        listTurnsCalls += 1;
+        // First loadLatest returns 1 turn (starts hydrateTurnMessages); second loadLatest returns 0 turns
+        const body =
+          listTurnsCalls === 1
+            ? JSON.stringify(golden.turn_list)
+            : JSON.stringify({ items: [], next_cursor: null, active_turn_id: null });
+        return {
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body,
+        };
+      },
+    });
+
+    await turns.loadLatest(convA, api);
+    expect(turns.buckets[convA]?.loadingMessages).toBe(true);
+
+    // Supersede on the same conversation before slowMessages resolves
+    await turns.loadLatest(convA, api);
+
+    slowMessages.resolve({
+      status: 200,
+      body: JSON.stringify(golden.turn_messages),
+    });
+    await flushPromises();
+
+    expect(turns.buckets[convA]?.loadingMessages).toBe(false);
+    expect(turns.buckets[convA]?.pendingMessageRequests).toBe(0);
+  });
 });
 
 function deferred<Value>(): Readonly<{

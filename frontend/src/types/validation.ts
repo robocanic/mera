@@ -17,11 +17,24 @@ export function readRecord(value: unknown, path: string): UnknownRecord {
   return value as UnknownRecord;
 }
 
+let strictKeyValidation = false;
+
+export function setStrictKeyValidation(enabled: boolean): void {
+  strictKeyValidation = enabled;
+}
+
+export function isStrictKeyValidation(): boolean {
+  return strictKeyValidation;
+}
+
 export function assertOnlyKeys(
   value: UnknownRecord,
   keys: readonly string[],
   path: string,
 ): void {
+  if (!strictKeyValidation) {
+    return;
+  }
   const allowed = new Set(keys);
   const unknownKey = Object.keys(value).find((key) => !allowed.has(key));
   if (unknownKey !== undefined) {

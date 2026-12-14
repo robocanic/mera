@@ -185,6 +185,41 @@ export function isTsvFile(mimeType: string, filename: string): boolean {
   );
 }
 
+export type FileVisualCategory =
+  | "spreadsheet"
+  | "code"
+  | "media"
+  | "document"
+  | "generic";
+
+export function getFileExtensionLabel(filename: string): string {
+  const ext = extractExtension(filename);
+  if (ext.length > 0) {
+    return ext.toUpperCase().slice(0, 8);
+  }
+  return "FILE";
+}
+
+export function resolveFileVisualCategory(
+  mimeType: string,
+  filename: string,
+): FileVisualCategory {
+  const kind = resolvePreviewKind(mimeType, filename);
+  if (kind === "csv" || kind === "xlsx") {
+    return "spreadsheet";
+  }
+  if (kind === "code" || kind === "html") {
+    return "code";
+  }
+  if (kind === "image" || kind === "media") {
+    return "media";
+  }
+  if (kind === "markdown" || kind === "pdf") {
+    return "document";
+  }
+  return "generic";
+}
+
 export function isJsonFile(mimeType: string, filename: string): boolean {
   const mime = normalizeMime(mimeType);
   const ext = extractExtension(filename);

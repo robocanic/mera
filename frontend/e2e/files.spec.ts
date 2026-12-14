@@ -328,8 +328,18 @@ test("direct-to-S3 upload, persist_and_show_file SSE card transition, sandboxed 
     });
   });
 
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
   await expect(page.getByTestId("composer-attach")).toBeVisible();
+  await expect(page.getByTestId("overview-trigger")).toBeHidden();
+  const desktopLayout = page.getByTestId("desktop-layout");
+  await expect(desktopLayout).not.toHaveClass(/app-shell--sidebar-collapsed/);
+
+  // Verify native textarea has no Tab focus trap & starter chip backfills without dropping uploaded attachment
+  const composerInput = page.getByTestId("composer-input");
+  await composerInput.focus();
+  await page.keyboard.press("Tab");
+  await expect(composerInput).not.toBeFocused();
 
   // Direct upload CSV via file input
   await page.getByTestId("composer-file-input").setInputFiles({
@@ -338,7 +348,14 @@ test("direct-to-S3 upload, persist_and_show_file SSE card transition, sandboxed 
     buffer: Buffer.from("region,amount\nnorth,100\n"),
   });
   await expect(page.getByTestId("upload-chip")).toContainText("sales.csv");
-  expect(directPutUrls).toHaveLength(1);
+  await expect.poll(() => directPutUrls.length).toBe(1);
+  await expect(page.getByTestId("composer-send")).toBeEnabled();
+
+  // Clicking empty-stage starter chip backfills composer and keeps uploaded attachment chip
+  await page.getByRole("button", { name: "优化商品卖点" }).click();
+  await expect(composerInput).toHaveValue(/核心差异化卖点/u);
+  await expect(page.getByTestId("upload-chip")).toContainText("sales.csv");
+  await composerInput.fill("");
 
   // Submit file-only turn
   await page.getByTestId("composer-send").click();
@@ -352,22 +369,101 @@ test("direct-to-S3 upload, persist_and_show_file SSE card transition, sandboxed 
   await expect(artifactCard).toBeVisible();
   await expect(artifactCard).toHaveAttribute("data-file-state", "ready");
 
-  // Click card -> opens right sidebar with strict sandboxed HTML iframe
-  await artifactCard.click();
+  // Click card -> opens generic right slot & auto-soft-collapses left sidebar at 1280x800
+  await artifactCard.locator('[data-testid="file-card-trigger"]').click();
+  await expect(desktopLayout).toHaveClass(/app-shell--inspector-open/);
+  await expect(desktopLayout).toHaveClass(/app-shell--sidebar-collapsed/);
+
   const iframe = page.getByTestId("preview-html-iframe");
   await expect(iframe).toBeVisible();
   await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
   await expect(iframe).toHaveAttribute("referrerpolicy", "no-referrer");
+  await expect(artifactCard).toHaveClass(/file-card--active/);
 
-  // Fullscreen modal expand & close
+  // Toggle mobile 375px HTML viewport
+  await page.getByTestId("preview-html-viewport-mobile").click();
+  await expect(iframe).toHaveClass(/preview-html__frame--mobile/);
+
+  // Fullscreen XL modal expand -> fits viewport cleanly, LIFO Escape closes MoreMenu first then modal
+  await page.getByTestId("file-preview-expand").click();
+  const modal = page.getByTestId("file-preview-modal");
+  await expect(modal).toBeVisible();
+  const modalBox = await modal.boundingBox();
+  const viewportSize = page.viewportSize();
+  expect(modalBox).not.toBeNull();
+  if (modalBox !== null && viewportSize !== null) {
+    expect(modalBox.width).toBeGreaterThan(600);
+    expect(modalBox.x + modalBox.width).toBeLessThanOrEqual(viewportSize.width + 2);
+  }
+  await modal.getByTestId("file-preview-more").click();
+  await expect(page.getByTestId("file-preview-more-menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("file-preview-more-menu")).toBeHidden();
+  await expect(modal).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(modal).toBeHidden();
+
+  // Open Overview Popover -> Pin to right slot -> Dock switcher appears -> open uploaded CSV table
+  await page.getByTestId("overview-trigger").click();
+  await expect(page.getByTestId("overview-popover")).toBeVisible();
+  await page.getByTestId("overview-pin").click();
+  await expect(page.getByTestId("overview-popover")).toBeHidden();
+  await expect(page.getByTestId("workspace-slot-dock-bar")).toBeVisible();
+  await expect(page.getByTestId("docked-overview-panel")).toBeVisible();
+
+  await page.getByTestId("file-filter-upload").click();
+  await page
+    .locator('[data-testid="file-panel"] [data-file-id="501"] [data-testid="file-card-trigger"]')
+    .click();
+  const csvTable = page.getByTestId("preview-table");
+  await expect(csvTable).toContainText("north");
+  await expect(csvTable).toContainText("south");
+  await expect(
+    csvTable.locator("thead th.preview-table__cell--num", { hasText: "amount" }),
+  ).toBeVisible();
+
+  // Table row filter preserves immutable original row number (#2 for 'south') & state across fullscreen modal
+  await page.getByTestId("preview-table-search").fill("south");
+  await expect(csvTable).toContainText("south");
+  await expect(csvTable).not.toContainText("north");
+  await expect(csvTable.locator("tbody td.preview-table__rownum").first()).toHaveText("2");
+
   await page.getByTestId("file-preview-expand").click();
   await expect(page.getByTestId("file-preview-modal")).toBeVisible();
+  await expect(
+    page.getByTestId("file-preview-modal").getByTestId("preview-table"),
+  ).toContainText("south");
+  await expect(
+    page.getByTestId("file-preview-modal").getByTestId("preview-table"),
+  ).not.toContainText("north");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("file-preview-modal")).toBeHidden();
 
-  // Back to list -> preview uploaded CSV table
-  await page.getByTestId("file-preview-back").click();
-  await page.getByTestId("file-filter-upload").click();
-  await page.locator('[data-testid="file-panel"] [data-file-id="501"]').click();
-  await expect(page.getByTestId("preview-table")).toContainText("north");
+  // Switch Dock tab back to Overview -> Unpin -> Dock bar hides & returns to CSV detail
+  await page.getByTestId("slot-dock-overview").click();
+  await expect(page.getByTestId("docked-overview-panel")).toBeVisible();
+  await page.getByTestId("overview-unpin").click();
+  await expect(page.getByTestId("workspace-slot-dock-bar")).toBeHidden();
+  await expect(page.getByTestId("preview-table")).toBeVisible();
+
+  // Close right slot -> auto-restores left sidebar at 1280x800
+  await page.getByTestId("file-preview-close").click();
+  await expect(desktopLayout).not.toHaveClass(/app-shell--inspector-open/);
+  await expect(desktopLayout).not.toHaveClass(/app-shell--sidebar-collapsed/);
+
+  // Reopen CSV via Overview Popover & delete file via isolated More menu
+  await page.getByTestId("overview-trigger").click();
+  await expect(page.getByTestId("overview-popover")).toBeVisible();
+  await page
+    .locator('[data-testid="overview-popover"] [data-file-id="501"] [data-testid="file-card-trigger"]')
+    .click();
+  await expect(page.getByTestId("overview-popover")).toBeHidden();
+  await expect(page.getByTestId("preview-table")).toBeVisible();
+
+  await page.getByTestId("file-preview-more").click();
+  await expect(page.getByTestId("file-preview-more-menu")).toBeVisible();
+  await page.getByTestId("file-preview-delete").click();
+  await expect(page.getByTestId("delete-file-confirm-dialog")).toBeVisible();
+  await page.getByTestId("confirm-delete-file").click();
+  expect(deletedFileIds).toEqual(["501"]);
 });

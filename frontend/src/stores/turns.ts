@@ -29,6 +29,7 @@ type ConversationTurnsBucket = {
   loadingInitial: boolean;
   loadingOlder: boolean;
   loadingMessages: boolean;
+  pendingMessageRequests: number;
   messagesError: string | null;
   failedMessageTurnIds: EntityId[];
   requestVersion: number;
@@ -49,6 +50,7 @@ function createEmptyBucket(): ConversationTurnsBucket {
     loadingInitial: false,
     loadingOlder: false,
     loadingMessages: false,
+    pendingMessageRequests: 0,
     messagesError: null,
     failedMessageTurnIds: [],
     requestVersion: 0,
@@ -147,6 +149,8 @@ export const useTurnStore = defineStore("turns", {
       const loadGen = ++this.activeLoadGeneration;
       const bucketVersion = ++bucket.requestVersion;
       bucket.loadingInitial = true;
+      bucket.pendingMessageRequests = 0;
+      bucket.loadingMessages = false;
       bucket.messagesError = null;
       bucket.failedMessageTurnIds = [];
       try {
@@ -274,6 +278,7 @@ export const useTurnStore = defineStore("turns", {
       ) {
         return;
       }
+      bucket.pendingMessageRequests += 1;
       bucket.loadingMessages = true;
       bucket.messagesError = null;
       try {
@@ -311,7 +316,6 @@ export const useTurnStore = defineStore("turns", {
         if (currentBucket.failedMessageTurnIds.length === 0) {
           currentBucket.messagesError = null;
         }
-        currentBucket.loadingMessages = false;
       } catch (error: unknown) {
         const currentBucket = this.buckets[conversationId];
         if (
@@ -319,7 +323,6 @@ export const useTurnStore = defineStore("turns", {
           currentBucket !== undefined &&
           currentBucket.requestVersion === expectedBucketVersion
         ) {
-          currentBucket.loadingMessages = false;
           currentBucket.messagesError = resolveUserError(
             error,
             "turn_messages",
@@ -329,6 +332,19 @@ export const useTurnStore = defineStore("turns", {
             ...turnIds,
           ]);
           currentBucket.failedMessageTurnIds = [...mergedIds];
+        }
+      } finally {
+        const currentBucket = this.buckets[conversationId];
+        if (
+          currentBucket !== undefined &&
+          currentBucket.requestVersion === expectedBucketVersion
+        ) {
+          currentBucket.pendingMessageRequests = Math.max(
+            0,
+            currentBucket.pendingMessageRequests - 1,
+          );
+          currentBucket.loadingMessages =
+            currentBucket.pendingMessageRequests > 0;
         }
       }
     },

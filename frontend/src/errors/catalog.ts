@@ -280,7 +280,7 @@ const ERROR_CATALOG: Readonly<Record<string, CatalogEntry>> = {
     retryable: true,
   },
   storage_cors_etag_missing: {
-    message: "直传存储未返回 ETag 响应头，请检查对象存储 CORS ExposeHeaders 配置。",
+    message: "文件上传服务配置异常，暂时无法完成大文件上传，请联系管理员或稍后重试。",
     retryable: false,
   },
   file_not_found: {

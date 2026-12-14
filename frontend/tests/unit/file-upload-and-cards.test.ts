@@ -83,6 +83,10 @@ describe("Composer upload toggle, AppAgentLoop file card lifecycle, and AppMessa
       }),
     );
     expect(enabledHtml).toContain('data-testid="composer-attach"');
+    expect(enabledHtml).toContain("chat-composer__shell");
+    expect(enabledHtml).toContain('aria-label="发送消息"');
+    expect(enabledHtml).not.toContain("Enter 发送");
+    expect(enabledHtml).not.toContain("支持拖拽文件至窗口");
   });
 
   it("allows file-only submit when hasFiles=true and rejects blank without files", async () => {
@@ -204,7 +208,7 @@ describe("Composer upload toggle, AppAgentLoop file card lifecycle, and AppMessa
     expect(deletedArtifactHtml).not.toContain('data-file-state="saving"');
   });
 
-  it("renders user attachments and muted deleted-attachment notice when content is blank", async () => {
+  it("renders detached user image/file attachments outside text bubble and muted deleted-attachment notice when blank", async () => {
     const withFilesHtml = await renderComponent(() =>
       h(AppMessageBubble, {
         messageId: "456",
@@ -214,7 +218,28 @@ describe("Composer upload toggle, AppAgentLoop file card lifecycle, and AppMessa
     );
     expect(withFilesHtml).toContain('data-testid="file-card"');
     expect(withFilesHtml).toContain("report.html");
+    expect(withFilesHtml).not.toContain("message-bubble__surface");
     expect(withFilesHtml).not.toContain('data-testid="deleted-attachments-notice"');
+
+    const withImageAndTextHtml = await renderComponent(() =>
+      h(AppMessageBubble, {
+        messageId: "459",
+        content: "请分析这张主图",
+        attachments: [
+          {
+            ...SAMPLE_ARTIFACT,
+            id: "503",
+            kind: "upload",
+            filename: "hero.png",
+            mime_type: "image/png",
+          },
+        ],
+      }),
+    );
+    expect(withImageAndTextHtml).toContain("message-bubble__image-tile");
+    expect(withImageAndTextHtml).toContain('data-file-id="503"');
+    expect(withImageAndTextHtml).toContain("message-bubble__surface");
+    expect(withImageAndTextHtml).toContain("请分析这张主图");
 
     const deletedOnlyHtml = await renderComponent(() =>
       h(AppMessageBubble, {

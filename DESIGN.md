@@ -1,13 +1,15 @@
 ---
 name: 麦芽（Mera）
-description: 面向电商商家的极简低干扰 AI 经营效率助手 —— Codex 级纯净中性骨架与活力珊瑚橘品牌主色的双主题设计系统
+description: 面向电商商家的极简低干扰 AI 经营效率助手 —— Codex 级纯净中性骨架与麦芽翠绿品牌主色的双主题设计系统
 colors:
-  merchant-coral: "#ce411f"
-  merchant-coral-hover: "#b63618"
-  merchant-coral-text: "#c43b1b"
-  merchant-coral-soft: "#fceee9"
-  merchant-coral-dark-text: "#ff8262"
-  merchant-coral-dark-soft: "#2d1812"
+  sprout-emerald: "#16794a"
+  sprout-emerald-hover: "#12633d"
+  sprout-emerald-text: "#146c42"
+  sprout-emerald-soft: "#eaf6f0"
+  sprout-emerald-dark: "#198754"
+  sprout-emerald-dark-hover: "#157347"
+  sprout-emerald-dark-text: "#4ade80"
+  sprout-emerald-dark-soft: "#13281d"
   canvas-light: "#ffffff"
   rail-light: "#f9f9fa"
   surface-light: "#f4f4f5"
@@ -91,16 +93,16 @@ spacing:
   2xl: "32px"
 components:
   button-primary:
-    backgroundColor: "{colors.merchant-coral}"
+    backgroundColor: "{colors.sprout-emerald}"
     textColor: "{colors.canvas-light}"
     rounded: "{rounded.md}"
     padding: "0 16px"
     height: "36px"
   button-primary-hover:
-    backgroundColor: "{colors.merchant-coral-hover}"
+    backgroundColor: "{colors.sprout-emerald-hover}"
     textColor: "{colors.canvas-light}"
   button-send-pill:
-    backgroundColor: "{colors.merchant-coral}"
+    backgroundColor: "{colors.sprout-emerald}"
     textColor: "{colors.canvas-light}"
     rounded: "{rounded.pill}"
     padding: "0 14px"
@@ -138,25 +140,25 @@ components:
 
 这套视觉系统以 **Codex、ChatGPT 与 Linear** 的工艺标准为标尺：90% 以上的界面保持极度克制的无彩中性骨架（浅色为纯净白与冷中性微灰，深色为无蓝灰浑浊感的纯正哑光黑灰），借助 1px 发丝线边框、克制的圆角层级与精准留白建立秩序，让**中文长文阅读体验**与**零阻力输入体验**成为绝对主角。
 
-在此之上，**活力珊瑚橘（Merchant Coral）** 作为 麦芽（Mera） 的专属电商主色，承担全部核心行动入口（发送按钮、登录/注册主按钮）、品牌徽章、焦点反馈与活跃运行信号——既有消费商业的温度与生命力，又彻底告别廉价促销橙与千篇一律的“AI 紫蓝渐变”。浅色与深色模式共享同一套语义 Token 映射，保证日间盯盘与夜间复盘同样温和耐看。
+在此之上，**麦芽翠绿（Sprout Emerald）** 作为 麦芽（Mera） 的专属品牌主色（呼应麦芽嫩芽生长的经营生命力），承担全部核心行动入口（发送按钮、登录/注册主按钮）、焦点反馈、已钉住态标识与活跃运行信号——克制、自然、久看不累，彻底告别廉价促销橙与千篇一律的“AI 紫蓝渐变”。浅色与深色模式共享同一套语义 Token 映射，保证日间盯盘与夜间复盘同样温和耐看。
 
 **Key Characteristics:**
 - 90%+ 纯净无彩中性画布，绝不堆砌装饰色块、霓虹渐变或重阴影；
-- **主按钮强化**：品牌主色活力珊瑚橘聚焦于核心行动与焦点状态，白字对比度严格满足 WCAG AA ≥ 4.5:1；
+- **主按钮强化**：品牌主色麦芽翠绿聚焦于核心行动与焦点状态，白字对比度严格满足 WCAG AA ≥ 4.6:1（浅色 5.3:1+）；
 - 中文阅读优先的黄金阅读列（740px）、舒适行高（1.72）与等宽数字（`tabular-nums`）指标对齐；
 - 工具执行轨迹（Tool Trace）默认以紧凑单行折叠条呈现，按需展开，不打断回答主线；
 - 浅色（Light）与深色（Dark）双套完整语义 Token，直接桥接 Element Plus 与 Element-Plus-X 主题变量。
 
 ## Colors
 
-整体配色采用「纯中性双主题骨架 + 单一电商主色（活力珊瑚橘）+ 高对比语义状态色」的极简策略，所有文本与主按钮对比度均经过 WCAG AA 实测验证。
+整体配色采用「纯中性双主题骨架 + 单一品牌主色（麦芽翠绿）+ 高对比语义状态色」的极简策略，所有文本与主按钮对比度均经过 WCAG AA 实测验证。
 
 ### Primary
-- **Merchant Coral（活力珊瑚橘 · 主行动填充）** (`#ce411f`): 用于主发送胶囊按钮、登录/注册主提交按钮、品牌徽章主底色及活跃任务指示点。浅色与深色模式下搭配纯白文字均达到 **4.77:1** 对比度。
-- **Merchant Coral Hover（深赤珊瑚 · 悬停态）** (`#b63618`): 主行动按钮的 `:hover` / `:active` 状态，对比度进一步提升至 **5.95:1**，给出沉稳的按压反馈。
-- **Merchant Coral Text（赤陶文字色 · 浅色链接与强调）** (`#c43b1b`): 浅色模式下用于内联链接、品牌徽章文字、KPI 负向/重点提示与新建按钮加号，在纯白与微灰底上对比度均 ≥ **5.00:1**。
-- **Merchant Coral Dark Text（暖珊瑚亮色 · 深色链接与强调）** (`#ff8262`): 深色模式下用于内联链接、焦点高亮、品牌标签文字与重点数据提示，在深墨黑画布与侧栏上对比度达 **7.61:1～7.97:1**。
-- **Merchant Coral Soft（浅珊瑚雾底）** (`#fceee9` 浅色 / `#2d1812` 深色): 用于极克制的品牌标签底色、工具完成图标轻底、焦点外发光环（focus ring）与新建按钮悬停态。
+- **Sprout Emerald（麦芽翠绿 · 浅色主行动填充）** (`#16794a`): 用于主发送胶囊按钮、登录/注册主提交按钮与活跃任务指示点；搭配纯白文字对比度 ≥ **5.3:1**。
+- **Sprout Emerald Hover（深翠悬停态）** (`#12633d` 浅色 / `#157347` 深色): 主行动按钮 `:hover` / `:active` 状态，给出沉稳按压反馈。
+- **Sprout Emerald Text（深麦芽绿 · 浅色链接与强调）** (`#146c42`): 浅色模式下用于内联链接、产物标签、钉住态标识与新建按钮加号，在纯白与微灰底上对比度均满足 WCAG AA。
+- **Sprout Emerald Dark / Dark Text（深色主行动 `#198754` / 亮芽绿文字 `#4ade80`）**: 深色模式下主按钮白字对比度 ≥ **4.6:1**，亮芽绿文字在深墨黑画布与侧栏上对比度 ≥ **10.5:1**。
+- **Sprout Emerald Soft（浅芽雾底）** (`#eaf6f0` 浅色 / `#13281d` 深色): 用于克制的选中卡片高亮、工具完成图标轻底、焦点外发光环（focus ring）与钉住态徽章底色。
 
 ### Neutral
 
@@ -182,7 +184,7 @@ components:
 - **Info（信息/进行中）** (`#1d4ed8` 浅色 / `#60a5fa` 深色): 通用系统信息提示与中性流式指示。
 
 ### Named Rules
-**The Brand Focus Rule.** 活力珊瑚橘只出现在高意图节点：主行动按钮（发送、登录/注册）、品牌徽章、键盘焦点环、内联链接与活跃运行点；单屏内品牌色覆盖面积不超过 10%，绝不用于大面积背景或装饰横幅。
+**The Brand Focus Rule.** 麦芽翠绿只出现在高意图节点：主行动按钮（发送、登录/注册）、焦点环、内联链接、已钉住态标识与活跃运行点；单屏内品牌色覆盖面积不超过 10%，绝不用于大面积背景或装饰横幅。
 
 **The Token-Only & Element Plus Bridge Rule.** 业务组件严禁出现裸 Hex/RGB 颜色值。所有颜色必须经由 `:root` / `[data-theme="dark"]` 语义 CSS 变量消费，并在 `tokens.css` 统一映射至 `--el-color-primary`、`--el-bg-color`、`--el-border-color` 与 `--el-text-color-*` 变量。
 
@@ -211,13 +213,14 @@ components:
 
 ## Layout
 
-整体采用经典的**可收起双栏工作台**（并为 Phase 2/3 右侧待办与产物抽屉预留水平扩展空间）：
+整体采用 **纯净双栏为默认、右侧通用槽位按需展开** 的工作台架构，并搭配 **顶栏可钉住总览浮层（Overview Popover）**：
 
-- **Desktop Grid (`≥ 768px`)**: 左侧固定弹性侧栏 `--sidebar-width: 252px`（收起时平滑过渡至 `0px`，180ms 标准缓动）+ 右侧三行垂直网格（48px 顶栏 + 自适应滚动消息区 + 底部固定输入区）。
+- **Desktop Grid (`≥ 1440px`)**: 左侧固定弹性侧栏 `--sidebar-width: 252px`（收起时平滑过渡至 `0px` 并绑定 `:inert`）+ 中央三行垂直网格（48px 顶栏 + 自适应滚动消息区 + 底部固定输入区）+ 右侧通用内容槽位（默认 `0px`，打开时支持 `1px` 分栏拖拽调宽 `320px–760px` 并持久化宽度偏好）。
+- **Medium Desktop (`1025px–1439px`)**: 打开右侧通用槽位时**自动软收起左侧会话栏**，保障 `740px` 黄金阅读列不被挤压；关闭右侧槽位时自动还原左侧栏。
 - **Reading Column**: 消息流与底部输入框共享统一居中最大宽度 `--content-width: 740px`（`46.25rem`），左右最小安全内边距 `24px`，保证阅读线与输入线视觉完全垂直对齐。
-- **Mobile & Narrow Viewport (`< 768px`)**: 桌面侧栏隐藏，顶栏左侧展示菜单按钮并通过 `el-drawer` 唤出完整会话列表；顶部与底部输入区适配安全区（`env(safe-area-inset-bottom)`），会话项操作按钮常驻可见以便触控点击。
-- **Spacing Rhythm**: 严格基于 `4px` 基准栅格（`4 / 8 / 12 / 16 / 24 / 32px`）。消息轮次间距 `24px`，AI 回复内部工具条与正文间距 `14px`，列表项高 `34px`（触控/移动端 ≥ `40px`）。
-- **Future Right Panel Readiness**: 未来 Phase 2（待办）与 Phase 3（产物）以可折叠右侧边栏（`280px–320px`）加入主网格，不改变中央 740px 阅读列的居中约束。
+- **Tablet & Mobile (`≤ 1024px`)**: 右侧通用槽位收口为右侧 `ElDrawer`（`min(94vw, 31rem)`）；`< 768px` 桌面左栏隐藏并改由左侧 `ElDrawer` 唤出，全屏弹窗经 `<Teleport to="body">` 脱离抽屉变换层，触控按钮统一 `≥ 44px`。
+- **Spacing Rhythm**: 严格基于 `4px` 基准栅格（`4 / 8 / 12 / 16 / 24 / 32px`）。消息轮次间距 `24px`，AI 回复内部工具条与正文间距 `14px`，列表项高 `34px`（触控/移动端 ≥ `44px`）。
+- **Overview Popover & Generic Right Slot Readiness**: 顶栏右侧保持单一安静的「总览 (`⌘.`)」入口（严禁出现黄色「待确认」告警，HITL 仅留在主对话流）；未钉住时弹出 `384px` 浮层，点击 Pin 后停靠进右侧通用槽位并通过顶部轻量 Dock 切换条与当前预览的文件/未来 Todo/SubAgent 详情一键切换，屏幕永远最多 3 栏。
 
 ## Elevation & Depth
 
@@ -226,7 +229,7 @@ components:
 ### Shadow Vocabulary
 - **Card Subtle** (Light: `0 1px 2px rgba(9, 9, 11, 0.03)` / Dark: `0 1px 2px rgba(0, 0, 0, 0.35)`): 新建对话按钮、数据卡片的微弱立体支撑。
 - **Composer Float** (Light: `0 2px 12px rgba(9, 9, 11, 0.04), 0 0 0 1px rgba(9, 9, 11, 0.04)` / Dark: `0 8px 30px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05)`): 底部悬浮输入栏与认证主卡片的柔和浮起感。
-- **Focus Ring** (Light: `0 0 0 3px rgba(206, 65, 31, 0.20)` / Dark: `0 0 0 3px rgba(255, 130, 98, 0.28)`): 输入框、主按钮与交互控件获得焦点时的品牌色光晕，配合 1px 品牌色边框确保键盘焦点清晰可见（≥ 3:1）。
+- **Focus Ring** (Light: `0 0 0 3px rgba(22, 121, 74, 0.22)` / Dark: `0 0 0 3px rgba(74, 222, 128, 0.26)`): 输入框、主按钮与交互控件获得焦点时的品牌色光晕，配合 1px 品牌色边框确保键盘焦点清晰可见（≥ 3:1）。
 
 ### Named Rules
 **The Flat-By-Default Rule.** 除底部输入框、弹出菜单和认证卡片外，界面表面默认零投影；绝不通过重度模糊阴影或玻璃拟态（backdrop blur）制造伪层次。
@@ -247,12 +250,12 @@ components:
 
 ### Buttons
 - **Shape:** 常规按钮中等圆角（`10px`），高度 `34px–40px`；底部发送按钮为全胶囊（`999px`），高度 `32px`。
-- **Primary（主按钮强化）:** 填充活力珊瑚橘（`#ce411f`）+ 纯白文字（`#ffffff`），无额外边框；用于「发送」「登录」「注册」。
-- **Hover / Focus:** Hover 加深至 `#b63618`；Focus-visible 呈现品牌色外环（`3px`）与高对比轮廓；Disabled 降透明度至 `0.42` 并禁点。
-- **Secondary / Ghost:** 浅色白底/深色炭黑底 + 1px 发丝线边框（如「新建对话」），Hover 切换为微珊瑚雾底与淡珊瑚边框；工具栏图标按钮默认透明背景，Hover 浮现 `surface-hover`。
+- **Primary（主按钮强化）:** 填充麦芽翠绿（`#16794a` 浅色 / `#198754` 深色）+ 纯白文字（`#ffffff`），无额外边框；用于「发送」「登录」「注册」。
+- **Hover / Focus:** Hover 加深至 `#12633d` / `#157347`；Focus-visible 呈现品牌色外环（`3px`）与高对比轮廓；Disabled 降透明度至 `0.42` 并禁点。
+- **Secondary / Ghost:** 浅色白底/深色炭黑底 + 1px 发丝线边框（如「新建对话」），Hover 切换为微芽绿雾底与淡芽绿边框；工具栏图标按钮默认透明背景，Hover 浮现 `surface-hover`。
 
 ### Navigation (Conversation Sidebar)
-- **Layout:** 252px 宽，顶部为 麦芽（Mera） 珊瑚徽章 + 标题 + 折叠按钮，下方为全宽「+ 新建对话」次级按钮（带品牌色 `+` 号），主体为可滚动历史会话列表，底部固定当前账号与退出入口。
+- **Layout:** 252px 宽，顶部为 麦芽（Mera） 翠绿徽章 + 标题 + 折叠按钮，下方为全宽「+ 新建对话」次级按钮（带品牌色 `+` 号），主体为可滚动历史会话列表，底部固定当前账号与退出入口。
 - **Item States:** 默认文字采用次级墨色；Hover 填充 `surface-hover`；Active 填充 `surface-active` + 主文字加粗（500），不再使用突兀的重色左条；若会话正在后台运行，右侧展示带轻光晕的品牌色活跃圆点与可读状态文本；桌面端 `...` 更多菜单按钮在 Hover/Active/Focus-within 时优雅渐显。
 
 ### Message Bubbles & Agent Loop
@@ -264,11 +267,11 @@ components:
 - **Expanded Behavior:** 点击展开后以 1px 左侧细竖线串联各并行工具子项，入参与输出采用等宽字体代码块，失败态明确展示语义危险色图标与脱敏错误说明。
 
 ### Chat Composer
-- **Style:** 居中对齐 `740px`、`20px` 圆角悬浮白/深炭容器，搭配 `border-strong` 边框与轻浮阴影；内部上下分区分明（上方无边框多行输入区，下方左侧快捷键/错误/字数提示，右侧活力珊瑚橘「发送 ↑」胶囊按钮）。
+- **Style:** 居中对齐 `740px`、`20px` 圆角悬浮白/深炭容器，搭配 `border-strong` 边框与轻浮阴影；内部上下分区分明（上方无边框多行输入区，下方左侧快捷键/错误/字数提示，右侧麦芽翠绿「发送 ↑」胶囊按钮）。
 - **Focus:** 容器 `:focus-within` 时边框转为品牌主色并浮现柔和 3px 品牌色 Focus Ring，移除内部编辑区默认丑陋虚线框。
 
 ### Inputs & Auth Card
-- **Auth Shell:** 居中单卡布局，外层采用 `rail` 柔底，卡片宽 `min(100%, 388px)`、`16px` 圆角、1px 发丝线与轻浮阴影，顶部为 麦芽（Mera） 品牌徽章，下方为清晰表单字段与全宽活力珊瑚橘主提交按钮。
+- **Auth Shell:** 居中单卡布局，外层采用 `rail` 柔底，卡片宽 `min(100%, 388px)`、`16px` 圆角、1px 发丝线与轻浮阴影，顶部为 麦芽（Mera） 品牌徽章，下方为清晰表单字段与全宽麦芽翠绿主提交按钮。
 - **Fields:** 高度 `40px`、`10px` 圆角、1px `border-strong` 边框，Focus 统一呈现品牌色边框 + 3px Focus Ring；校验错误展示 `danger-surface` 轻底提示条。
 
 ### Status Pills & Banners
@@ -279,7 +282,7 @@ components:
 
 ### Do:
 - **Do** 保持 90% 以上界面为无彩中性骨架（浅色 `#ffffff`/`#f9f9fa`，深色 `#0d0d0f`/`#131316`），让商家专注阅读和输入。
-- **Do** 仅将活力珊瑚橘（`#ce411f` / 深色文字 `#ff8262`）用于主按钮、品牌徽章、焦点环、链接与活跃指示，严守 WCAG AA ≥ 4.5:1 对比度。
+- **Do** 仅将麦芽翠绿（`#16794a` / 深色文字 `#4ade80`）用于主按钮、焦点环、链接、产物标识与活跃指示，严守 WCAG AA ≥ 4.5:1 对比度。
 - **Do** 在所有新旧样式中统一消费语义 CSS Token，并将品牌色与中性阶桥接到 Element Plus 变量，同时支持浅色与深色模式无缝切换。
 - **Do** 对所有金额、转化率、SKU 计数与耗时指标启用 `font-variant-numeric: tabular-nums`。
 - **Do** 保持 AI 助手回复无框直出在主画布上，工具调用默认折叠为克制的单行轨迹条，并在 `prefers-reduced-motion: reduce` 下禁用全部非必要过渡动效。

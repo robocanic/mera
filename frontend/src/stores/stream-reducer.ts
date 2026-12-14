@@ -17,7 +17,52 @@ import {
 } from "@/types";
 
 export type ToolDisplayStatus = "pending" | "started" | "completed" | "failed";
-export type StreamPhase = "running" | "completing" | "completed" | "failed" | "reset";
+export type StreamPhase =
+  | "running"
+  | "awaiting_input"
+  | "completing"
+  | "completed"
+  | "failed"
+  | "reset";
+
+const seenEventSetCache = new WeakMap<
+  readonly RedisStreamId[],
+  Set<RedisStreamId>
+>();
+
+function compareRedisStreamId(left: RedisStreamId, right: RedisStreamId): number {
+  const leftDash = left.indexOf("-");
+  const rightDash = right.indexOf("-");
+  const leftMs = BigInt(left.slice(0, leftDash));
+  const rightMs = BigInt(right.slice(0, rightDash));
+  if (leftMs !== rightMs) {
+    return leftMs < rightMs ? -1 : 1;
+  }
+  const leftSeq = BigInt(left.slice(leftDash + 1));
+  const rightSeq = BigInt(right.slice(rightDash + 1));
+  if (leftSeq === rightSeq) {
+    return 0;
+  }
+  return leftSeq < rightSeq ? -1 : 1;
+}
+
+function hasSeenEventId(
+  state: ConversationStreamState,
+  eventId: RedisStreamId,
+): boolean {
+  if (
+    state.seenEventIds.length > 0 &&
+    compareRedisStreamId(eventId, state.lastEventId) > 0
+  ) {
+    return false;
+  }
+  let cached = seenEventSetCache.get(state.seenEventIds);
+  if (cached === undefined) {
+    cached = new Set(state.seenEventIds);
+    seenEventSetCache.set(state.seenEventIds, cached);
+  }
+  return cached.has(eventId);
+}
 
 export type StreamingToolCall = Readonly<{
   index: number;
@@ -112,7 +157,7 @@ export function reduceStreamEvent(
   current: ConversationStreamState,
   event: ParsedStreamEvent,
 ): StreamReduction {
-  if (current.seenEventIds.includes(event.eventId)) {
+  if (hasSeenEventId(current, event.eventId)) {
     return { state: current, effects: [], changed: false };
   }
 
@@ -144,11 +189,21 @@ export function reduceStreamEvent(
     effects = result.effects;
   }
 
+  const nextSeen = [...state.seenEventIds, event.eventId];
+  const prevSet = seenEventSetCache.get(state.seenEventIds);
+  if (prevSet !== undefined) {
+    const nextSet = new Set(prevSet);
+    nextSet.add(event.eventId);
+    seenEventSetCache.set(nextSeen, nextSet);
+  }
   return {
     state: {
       ...state,
-      lastEventId: event.eventId,
-      seenEventIds: [...state.seenEventIds, event.eventId],
+      lastEventId:
+        compareRedisStreamId(event.eventId, state.lastEventId) >= 0
+          ? event.eventId
+          : state.lastEventId,
+      seenEventIds: nextSeen,
     },
     effects,
     changed: true,

@@ -1,13 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ApiClient } from "@/api";
-import { parseBootstrapResponse, ValidationError } from "@/types";
+import {
+  parseBootstrapResponse,
+  setStrictKeyValidation,
+  ValidationError,
+} from "@/types";
 
 import { RecordingHttpTransport } from "../streaming/fakes";
 import { loadHttpGolden } from "../streaming/fixtures";
 import { AUTHENTICATED } from "./fixtures";
 
 describe("authentication transport contract", () => {
+  beforeAll(() => {
+    setStrictKeyValidation(true);
+  });
+
+  afterAll(() => {
+    setStrictKeyValidation(false);
+  });
   it("validates the complete bootstrap response and rejects private fields", () => {
     expect(parseBootstrapResponse(AUTHENTICATED)).toEqual(AUTHENTICATED);
     expect(() =>

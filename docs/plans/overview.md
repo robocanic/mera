@@ -119,7 +119,7 @@ Phase 1.2 不提供通用浏览器、JavaScript 执行、认证请求、任意�
 
 ### Phase 2：可执行代码的隔离环境与产物持久化
 
-> 状态：规划中；按 `phase2.0` 与 `phase2.1` 两个独立 SPEC 顺序推进（分支对应 `feature/phase2.0`、`feature/phase2.1`）
+> 状态：规划与演进中；按 `phase2.0`、`phase2.1` 与 `phase2.2` 顺序推进（分支对应 `feature/phase2.0`、`feature/phase2.1`、`feature/phase2.2`）
 
 由于后续多模态处理、文档/表格产出与复杂技能编排都依赖一个真正的运行环境，Phase 2 先引入隔离沙箱执行能力，再补齐产物文件的持久化对象存储与访问。
 
@@ -156,6 +156,20 @@ Phase 1.2 不提供通用浏览器、JavaScript 执行、认证请求、任意�
 - 统一采用 `File` 领域模型（`files` 表，无物理外键，`kind=upload|artifact`、`binding_status=uploading|staging|bound`），文件正文存入对象存储（高熵不可枚举 Key + 完整公网短 URL），PostgreSQL 仅保存元数据、分片会话与对象回收追踪。
 - 对话输入框采用浏览器直传混合方案（小文件 ≤16 MiB 单 Presigned PUT，大视频 >16 MiB 自动切 S3 Multipart 并发分片直传，默认上限 512 MiB），后端 `complete` 仅做 `HeadObject` 核验真实大小 + 读前 8 KiB 魔数 MIME 嗅探（FastAPI 零大文件内存占用）；上下文向模型注入文件元信息与完整公网短 URL；放开生产/预发环境沙箱 `allow_public` 出网配置；Agent 仅新增单个 `persist_and_show_file` 工具经 SSE `agent.file.created` 实时展示。
 - 前端升级三栏可折叠布局：依托 `persist_and_show_file` 渲染「占位卡片 → 原地就绪卡片」，点击卡片在右侧边栏展开通用安全预览（图片、大视频 HTTP `Range` 播放、Markdown、代码/JSON、CSV/TSV、懒加载 `.xlsx` 多 Sheet 表格、无 `allow-same-origin` 沙箱 `.html`、PDF 与通用下载兜底）。
+
+#### Phase 2.2：工作台通用槽位、可钉住总览浮层与文件渲染体验重构
+
+> 状态：已完成（2026-12-10 完成 P01–P04；2026-12-14 完成 P05–P08 前端全面审查加固与终审修复；前端 `typecheck` 0 错误、Vitest 33 文件 220 passed、`vite build` 主入口 JS 降至 125.42 kB / CSS 降至 111.16 kB、Playwright `e2e/files.spec.ts` 全部通过）
+>
+> SPEC：[Phase 2.2 SPEC](../specs/phase2.2/SPEC.md)
+>
+> plans：[Phase 2.2 计划总览](phase2.2/00-overview.md)
+
+纯前端工作台架构重构与 Phase 2.1 体验加固（不改动后端 Schema/API/SSE）：
+
+- 将原寄生在 `useFileStore` 的文件侧栏解耦重构为 **顶栏可钉住 Overview Popover（浮层 ↔ 停靠同槽）+ 纯粹的右侧通用内容槽位（`useWorkspaceSlotStore` / `AppWorkspaceSlot` + `slot-registry.ts`）**，解除槽位与 `storageEnabled` 硬耦合，为后续 Agent Todo、Phase 3 异步生成、Phase 9 SubAgent 轨迹确立统一前端扩展契约，并明确 Phase 5 HITL（`ask_user_question`）仅留在主对话流、不进入顶栏。
+- 清零 Phase 2.1 与前端全面审查发现的全部 P0/P1/P2 架构缺陷：安全层（`DOMPurify` 外链保留 + 真实 `jsdom` 验证、`HtmlSandboxPreview` 严格 CSP `<meta>`）、传输与状态层（直传 XHR 超时/`403` 驱逐重签/`complete` 超时不误删、预览流读含超时与 `AbortSignal`/`401` 闭环、`useTurnStore` 切会话与覆盖竞态、`preview-cache` 登出/删文件清理与 LRU、入站宽容校验）、交互层（移除 `vue-element-plus-x`/`x-markdown-vue` 改用原生 `<textarea>`、统一 LIFO `useOverlayStack`、单实例 `<Teleport>` 全屏与焦点恢复、路由级上传保护与空态快捷回填）、包体瘦身与 CSS 5 模块拆分。
+- 同步收口 `DESIGN.md` 与 `PRODUCT.md` 品牌主色为线上已落地的「麦芽翠绿（Sprout Emerald）」。
 
 ### Phase 3：多模态理解与生成模型接入
 

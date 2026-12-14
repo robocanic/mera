@@ -38,6 +38,11 @@
   --color-text-secondary: #52525b;
   --color-text-muted: #6b6b74;
   --color-user-message: #f4f4f5;
+  --color-checker-a: #f4f4f5;
+  --color-checker-b: #e4e4e7;
+  --color-paper-light: #ffffff;
+  --color-paper-dark: #16161a;
+  --color-media-scrim: rgba(9, 9, 11, 0.56);
 
   /* Brand Accent (Sprout Emerald — WCAG AA >= 5.3:1 on white) */
   --color-brand: #16794a;
@@ -64,6 +69,8 @@
   --color-warning: #a16207;
   --color-warning-surface: #fefce8;
   --color-danger: #c81e2b;
+  --color-danger-action: #c81e2b;
+  --color-danger-action-hover: #a61622;
   --color-danger-surface: #fef2f2;
   --color-danger-border: rgba(200, 30, 43, 0.28);
 
@@ -144,6 +151,11 @@
   --color-text-secondary: #a1a1aa;
   --color-text-muted: #868691;
   --color-user-message: #1a1a1f;
+  --color-checker-a: #18181c;
+  --color-checker-b: #23232a;
+  --color-paper-light: #ffffff;
+  --color-paper-dark: #16161a;
+  --color-media-scrim: rgba(9, 9, 11, 0.68);
 
   /* Brand Accent (Sprout Emerald Dark Pair — WCAG AA >= 4.6:1 CTA / >= 10.5:1 text) */
   --color-brand: #198754;
@@ -170,6 +182,8 @@
   --color-warning: #fbbf24;
   --color-warning-surface: #2b220d;
   --color-danger: #f87171;
+  --color-danger-action: #dc2626;
+  --color-danger-action-hover: #b91c1c;
   --color-danger-surface: #2c1518;
   --color-danger-border: rgba(248, 113, 113, 0.32);
 

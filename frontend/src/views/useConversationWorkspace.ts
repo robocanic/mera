@@ -10,6 +10,7 @@ import { ApiError } from "@/api";
 import { useConversationStreaming } from "@/composables";
 import { notifyError, notifyToast } from "@/errors";
 import {
+  type FileFilterCounts,
   type FileFilterKind,
   type StreamingAssistant,
   type ToolDisplay,
@@ -17,7 +18,7 @@ import {
   useConversationStore,
   useFileStore,
   useSessionStore,
-  useTurnStore,
+  useWorkspaceSlotStore,
 } from "@/stores";
 import type {
   ConversationResponse,
@@ -25,6 +26,8 @@ import type {
   EntityId,
   FileSummary,
 } from "@/types";
+
+import { useWorkspaceFiles } from "./useWorkspaceFiles";
 
 export type WorkspaceStatus = Readonly<{
   kind: "reconnecting" | "recovery";
@@ -53,16 +56,23 @@ export type ConversationWorkspace = Readonly<{
   inputEnabled: ComputedRef<boolean>;
   maxMessageLength: ComputedRef<number>;
   storageEnabled: ComputedRef<boolean>;
+  hasWorkbenchCapabilities: ComputedRef<boolean>;
   maxUploadBytes: ComputedRef<number>;
   maxAttachmentsPerMessage: ComputedRef<number>;
   files: ComputedRef<readonly FileSummary[]>;
   filteredFiles: ComputedRef<readonly FileSummary[]>;
+  fileCounts: ComputedRef<FileFilterCounts>;
   loadingFiles: ComputedRef<boolean>;
   hasMoreFiles: ComputedRef<boolean>;
   loadingMoreFiles: ComputedRef<boolean>;
   filesError: ComputedRef<string | null>;
   fileFilterKind: ComputedRef<FileFilterKind>;
+  overviewPopoverOpen: ComputedRef<boolean>;
+  overviewPinned: ComputedRef<boolean>;
   inspectorOpen: ComputedRef<boolean>;
+  slotWidth: ComputedRef<number>;
+  hasSlotQuickToggle: ComputedRef<boolean>;
+  activeFileId: ComputedRef<EntityId | null>;
   selectedFile: ComputedRef<FileSummary | null>;
   status: ComputedRef<WorkspaceStatus | null>;
   submitting: Ref<boolean>;
@@ -83,13 +93,16 @@ export type ConversationWorkspace = Readonly<{
     fileIds?: readonly EntityId[],
   ) => Promise<void>;
   openFilePreview: (file: FileSummary) => void;
-  selectFile: (file: FileSummary | null) => void;
+  toggleOverviewPopover: () => void;
+  closeOverviewPopover: () => void;
+  pinOverview: () => void;
   toggleFileInspector: (open?: boolean) => void;
   closeFileInspector: () => void;
+  setSlotWidth: (width: number) => void;
   setFileFilterKind: (kind: FileFilterKind) => void;
   loadMoreFiles: () => Promise<void>;
   reloadFiles: () => Promise<void>;
-  deleteFile: (file: FileSummary) => Promise<void>;
+  deleteFile: (file: FileSummary) => Promise<boolean>;
   recoverStream: () => Promise<void>;
   enterDraft: () => void;
   disconnect: () => void;
@@ -102,7 +115,7 @@ export function useConversationWorkspace(
   const session = useSessionStore();
   const conversations = useConversationStore();
   const fileStore = useFileStore();
-  const turnStore = useTurnStore();
+  const slotStore = useWorkspaceSlotStore();
   const streaming = useConversationStreaming();
   const initialRoute = fallbackRoute ?? useRoute();
   const conversationNotFound = ref(false);
@@ -134,33 +147,29 @@ export function useConversationWorkspace(
   const storageEnabled = computed(
     () => session.config?.storage_enabled ?? false,
   );
+  const hasWorkbenchCapabilities = computed(
+    () => storageEnabled.value || slotStore.activeItem !== null,
+  );
   const maxUploadBytes = computed(
     () => session.config?.max_upload_bytes ?? 536_870_912,
   );
   const maxAttachmentsPerMessage = computed(
     () => session.config?.max_attachments_per_message ?? 10,
   );
-  const files = computed<readonly FileSummary[]>(() =>
-    fileStore.filesForConversation(currentId.value),
+  const filesFacade = useWorkspaceFiles(currentId, storageEnabled);
+  const overviewPopoverOpen = computed(() => slotStore.overviewPopoverOpen);
+  const overviewPinned = computed(() => slotStore.overviewPinned);
+  const inspectorOpen = computed(() => slotStore.slotOpen);
+  const slotWidth = computed(() => slotStore.currentSlotWidth);
+  const hasSlotQuickToggle = computed(
+    () =>
+      hasWorkbenchCapabilities.value &&
+      conversations.current !== null &&
+      !conversationNotFound.value &&
+      slotStore.hasQuickToggle,
   );
-  const filteredFiles = computed<readonly FileSummary[]>(() =>
-    fileStore.filteredFilesForConversation(currentId.value),
-  );
-  const loadingFiles = computed(() =>
-    fileStore.isLoadingForConversation(currentId.value),
-  );
-  const hasMoreFiles = computed(() =>
-    fileStore.hasMoreForConversation(currentId.value),
-  );
-  const loadingMoreFiles = computed(() =>
-    fileStore.isLoadingMoreForConversation(currentId.value),
-  );
-  const filesError = computed(() =>
-    fileStore.errorForConversation(currentId.value),
-  );
-  const fileFilterKind = computed(() => fileStore.filterKind);
-  const inspectorOpen = computed(() => fileStore.inspectorOpen);
-  const selectedFile = computed(() => fileStore.selectedFile);
+  const activeFileId = computed(() => slotStore.activeFileId);
+
   const status = computed<WorkspaceStatus | null>(() => {
     if (streaming.connectionState.value === "reconnecting") {
       return {
@@ -182,6 +191,10 @@ export function useConversationWorkspace(
     return null;
   });
 
+  function ensureConversationFilesLoaded(): void {
+    filesFacade.ensureLoaded();
+  }
+
   async function initialize(): Promise<void> {
     conversationNotFound.value = false;
     try {
@@ -194,6 +207,7 @@ export function useConversationWorkspace(
         await openConversation(routeId);
       } else {
         conversations.clearCurrent();
+        slotStore.syncConversation(null, storageEnabled.value);
       }
     } catch (error: unknown) {
       notifyError(error, "conversation_list");
@@ -219,7 +233,8 @@ export function useConversationWorkspace(
         return;
       }
       conversationNotFound.value = false;
-      fileStore.resetSelection();
+      fileStore.resetFilter();
+      slotStore.syncConversation(conversationId, storageEnabled.value);
       try {
         await streaming.selectConversation(conversationId);
         if (storageEnabled.value) {
@@ -231,6 +246,7 @@ export function useConversationWorkspace(
         }
         if (isConversationNotFoundError(error)) {
           conversations.clearCurrent();
+          slotStore.syncConversation(null, storageEnabled.value);
           conversationNotFound.value = true;
           return;
         }
@@ -253,7 +269,8 @@ export function useConversationWorkspace(
     invalidateNavigation();
     await navigationQueue;
     conversationNotFound.value = false;
-    fileStore.resetSelection();
+    fileStore.resetFilter();
+    slotStore.syncConversation(null, storageEnabled.value);
     conversations.clearCurrent();
     await router.push("/");
   }
@@ -327,6 +344,7 @@ export function useConversationWorkspace(
       const submission = await streaming.send(content, fileIds);
       conversationNotFound.value = false;
       if (wasDraft) {
+        slotStore.syncConversation(submission.conversation.id, storageEnabled.value);
         await router.replace(conversationPath(submission.conversation.id));
       }
     } catch (error: unknown) {
@@ -337,69 +355,42 @@ export function useConversationWorkspace(
     }
   }
 
-  function openFilePreview(file: FileSummary): void {
-    fileStore.openPreview(file);
+  function toggleOverviewPopover(): void {
+    if (!hasWorkbenchCapabilities.value) {
+      return;
+    }
+    slotStore.toggleOverviewPopover();
+    if (slotStore.overviewPopoverOpen || slotStore.slotOpen) {
+      ensureConversationFilesLoaded();
+    }
   }
 
-  function selectFile(file: FileSummary | null): void {
-    fileStore.selectFile(file);
+  function closeOverviewPopover(): void {
+    slotStore.closeOverviewPopover();
+  }
+
+  function pinOverview(): void {
+    slotStore.setOverviewPinned(true, hasWorkbenchCapabilities.value);
+    ensureConversationFilesLoaded();
   }
 
   function toggleFileInspector(open?: boolean): void {
-    fileStore.toggleInspector(open);
-    if (
-      fileStore.inspectorOpen &&
-      storageEnabled.value &&
-      currentId.value !== null &&
-      !fileStore.byConversation[currentId.value]?.loaded
-    ) {
-      void fileStore.loadForConversation(currentId.value).catch(() => undefined);
+    const canOpenOverview =
+      hasWorkbenchCapabilities.value &&
+      conversations.current !== null &&
+      !conversationNotFound.value;
+    slotStore.toggleSlot(open, canOpenOverview);
+    if (slotStore.slotOpen || slotStore.overviewPopoverOpen) {
+      ensureConversationFilesLoaded();
     }
   }
 
   function closeFileInspector(): void {
-    fileStore.closeInspector();
+    slotStore.closeSlot();
   }
 
-  function setFileFilterKind(kind: FileFilterKind): void {
-    fileStore.setFilterKind(kind);
-  }
-
-  async function loadMoreFiles(): Promise<void> {
-    const id = currentId.value;
-    if (id === null) {
-      return;
-    }
-    try {
-      await fileStore.loadMore(id);
-    } catch (error: unknown) {
-      notifyError(error, "file_list");
-    }
-  }
-
-  async function reloadFiles(): Promise<void> {
-    const id = currentId.value;
-    if (id === null || !storageEnabled.value) {
-      return;
-    }
-    try {
-      await fileStore.loadForConversation(id);
-    } catch (error: unknown) {
-      notifyError(error, "file_list");
-    }
-  }
-
-  async function deleteFile(file: FileSummary): Promise<void> {
-    const convId = file.conversation_id ?? currentId.value;
-    try {
-      await fileStore.deleteFile(file.id, convId);
-      if (convId !== null) {
-        turnStore.removeFileFromConversation(convId, file.id);
-      }
-    } catch (error: unknown) {
-      notifyError(error, "file_delete");
-      throw error;
-    }
+  function setSlotWidth(width: number): void {
+    slotStore.setSlotWidth(width);
   }
 
   async function recoverStream(): Promise<void> {
@@ -418,7 +409,8 @@ export function useConversationWorkspace(
   function enterDraft(): void {
     invalidateNavigation();
     conversationNotFound.value = false;
-    fileStore.resetSelection();
+    fileStore.resetFilter();
+    slotStore.syncConversation(null, storageEnabled.value);
     conversations.clearCurrent();
   }
 
@@ -439,17 +431,24 @@ export function useConversationWorkspace(
     inputEnabled,
     maxMessageLength,
     storageEnabled,
+    hasWorkbenchCapabilities,
     maxUploadBytes,
     maxAttachmentsPerMessage,
-    files,
-    filteredFiles,
-    loadingFiles,
-    hasMoreFiles,
-    loadingMoreFiles,
-    filesError,
-    fileFilterKind,
+    files: filesFacade.files,
+    filteredFiles: filesFacade.filteredFiles,
+    fileCounts: filesFacade.fileCounts,
+    loadingFiles: filesFacade.loadingFiles,
+    hasMoreFiles: filesFacade.hasMoreFiles,
+    loadingMoreFiles: filesFacade.loadingMoreFiles,
+    filesError: filesFacade.filesError,
+    fileFilterKind: filesFacade.fileFilterKind,
+    overviewPopoverOpen,
+    overviewPinned,
     inspectorOpen,
-    selectedFile,
+    slotWidth,
+    hasSlotQuickToggle,
+    activeFileId,
+    selectedFile: filesFacade.selectedFile,
     status,
     submitting,
     initialize,
@@ -462,14 +461,17 @@ export function useConversationWorkspace(
     loadOlderTurns,
     retryTurnMessages,
     sendMessage,
-    openFilePreview,
-    selectFile,
+    openFilePreview: filesFacade.openFilePreview,
+    toggleOverviewPopover,
+    closeOverviewPopover,
+    pinOverview,
     toggleFileInspector,
     closeFileInspector,
-    setFileFilterKind,
-    loadMoreFiles,
-    reloadFiles,
-    deleteFile,
+    setSlotWidth,
+    setFileFilterKind: filesFacade.setFileFilterKind,
+    loadMoreFiles: filesFacade.loadMoreFiles,
+    reloadFiles: filesFacade.reloadFiles,
+    deleteFile: filesFacade.deleteFile,
     recoverStream,
     enterDraft,
     disconnect: invalidateNavigation,

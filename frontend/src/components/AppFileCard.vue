@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   AlertCircle,
   Download,
@@ -16,6 +16,7 @@ import {
 
 import { buildFileContentUrl } from "@/api";
 import type { FileSummary } from "@/types";
+import { formatBytes } from "@/utils/format";
 
 const props = withDefaults(
   defineProps<{
@@ -24,6 +25,7 @@ const props = withDefaults(
     filename?: string | null;
     errorMessage?: string | null;
     compact?: boolean;
+    variant?: "card" | "row";
     showDelete?: boolean;
     active?: boolean;
   }>(),
@@ -33,6 +35,7 @@ const props = withDefaults(
     filename: null,
     errorMessage: null,
     compact: false,
+    variant: "card",
     showDelete: false,
     active: false,
   },
@@ -44,24 +47,43 @@ const emit = defineEmits<{
   delete: [file: FileSummary];
 }>();
 
+const thumbFailed = ref(false);
+
+watch(
+  () => props.file?.id,
+  () => {
+    thumbFailed.value = false;
+  },
+);
+
 const displayName = computed(
   () => props.file?.filename ?? props.filename ?? "文件",
 );
 
 const mimeType = computed(() => props.file?.mime_type ?? "");
 
-const iconComponent = computed(() => {
+const isImageThumb = computed(
+  () =>
+    props.state === "ready" &&
+    props.file !== null &&
+    !thumbFailed.value &&
+    mimeType.value.toLowerCase().startsWith("image/"),
+);
+
+const inlineUrl = computed(() =>
+  props.file !== null ? buildFileContentUrl(props.file.id, "inline") : null,
+);
+
+type FileVisualCategory =
+  | "spreadsheet"
+  | "code"
+  | "media"
+  | "document"
+  | "generic";
+
+const fileCategory = computed<FileVisualCategory>(() => {
   const mime = mimeType.value.toLowerCase();
   const lowerName = displayName.value.toLowerCase();
-  if (mime.startsWith("image/")) {
-    return FileImage;
-  }
-  if (mime.startsWith("video/")) {
-    return FileVideo;
-  }
-  if (mime.startsWith("audio/")) {
-    return FileAudio;
-  }
   if (
     mime === "text/csv" ||
     mime === "text/tab-separated-values" ||
@@ -70,7 +92,7 @@ const iconComponent = computed(() => {
     lowerName.endsWith(".tsv") ||
     lowerName.endsWith(".xlsx")
   ) {
-    return FileSpreadsheet;
+    return "spreadsheet";
   }
   if (
     mime === "text/html" ||
@@ -85,23 +107,59 @@ const iconComponent = computed(() => {
     lowerName.endsWith(".json") ||
     lowerName.endsWith(".html")
   ) {
-    return FileCode2;
+    return "code";
+  }
+  if (
+    mime.startsWith("image/") ||
+    mime.startsWith("video/") ||
+    mime.startsWith("audio/")
+  ) {
+    return "media";
   }
   if (
     mime === "application/pdf" ||
     mime === "text/markdown" ||
-    mime.startsWith("text/")
+    mime.startsWith("text/") ||
+    lowerName.endsWith(".md") ||
+    lowerName.endsWith(".pdf")
   ) {
+    return "document";
+  }
+  return "generic";
+});
+
+const iconComponent = computed(() => {
+  const mime = mimeType.value.toLowerCase();
+  if (mime.startsWith("image/")) {
+    return FileImage;
+  }
+  if (mime.startsWith("video/")) {
+    return FileVideo;
+  }
+  if (mime.startsWith("audio/")) {
+    return FileAudio;
+  }
+  if (fileCategory.value === "spreadsheet") {
+    return FileSpreadsheet;
+  }
+  if (fileCategory.value === "code") {
+    return FileCode2;
+  }
+  if (fileCategory.value === "document") {
     return FileText;
   }
   return FileIcon;
 });
 
-const formattedSize = computed(() => {
+const formattedSize = computed(() =>
+  props.file !== null ? formatBytes(props.file.size_bytes) : null,
+);
+
+const kindLabel = computed(() => {
   if (props.file === null) {
     return null;
   }
-  return formatFileSize(props.file.size_bytes);
+  return props.file.kind === "artifact" ? "产物" : "上传";
 });
 
 const extensionBadge = computed(() => {
@@ -121,41 +179,47 @@ const downloadUrl = computed(() =>
   props.file !== null ? buildFileContentUrl(props.file.id, "attachment") : null,
 );
 
+const cardMetaText = computed(() => {
+  const parts: string[] = [extensionBadge.value];
+  if (formattedSize.value !== null) {
+    parts.push(formattedSize.value);
+  }
+  return parts.join(" · ");
+});
+
+const rowTooltip = computed(() => {
+  const parts: string[] = [displayName.value];
+  if (kindLabel.value !== null) {
+    parts.push(kindLabel.value);
+  }
+  if (formattedSize.value !== null) {
+    parts.push(formattedSize.value);
+  }
+  return parts.join(" · ");
+});
+
+const isRow = computed(() => props.variant === "row");
+
 const isInteractive = computed(
   () => props.state === "ready" && props.file !== null,
 );
 
-function handleCardClick(): void {
+function handleTriggerClick(): void {
   if (props.state === "ready" && props.file !== null) {
     emit("preview", props.file);
   }
 }
 
-function handleDownloadClick(event: MouseEvent): void {
-  event.stopPropagation();
+function handleDownloadClick(): void {
   if (props.file !== null) {
     emit("download", props.file);
   }
 }
 
-function handleDeleteClick(event: MouseEvent): void {
-  event.stopPropagation();
+function handleDeleteClick(): void {
   if (props.file !== null) {
     emit("delete", props.file);
   }
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  }
-  if (bytes < 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 </script>
 
@@ -167,60 +231,97 @@ function formatFileSize(bytes: number): string {
       'file-card--ready': props.state === 'ready',
       'file-card--failed': props.state === 'failed',
       'file-card--compact': props.compact,
+      'file-card--row': isRow,
       'file-card--active': props.active,
     }"
-    :role="isInteractive ? 'button' : 'status'"
-    :tabindex="isInteractive ? 0 : undefined"
-    :aria-label="
-      props.state === 'saving'
-        ? `正在保存文件 ${displayName}`
-        : props.state === 'failed'
-          ? `文件 ${displayName} 保存失败`
-          : `预览文件 ${displayName}`
-    "
     :data-file-id="props.file?.id"
     :data-file-state="props.state"
     data-testid="file-card"
-    @click="handleCardClick"
-    @keydown.enter.prevent="handleCardClick"
-    @keydown.space.prevent="handleCardClick"
   >
-    <span class="file-card__icon" aria-hidden="true">
-      <Loader2
-        v-if="props.state === 'saving'"
-        class="file-card__spinner"
-        :size="18"
-        :stroke-width="2"
-      />
-      <AlertCircle
-        v-else-if="props.state === 'failed'"
-        :size="18"
-        :stroke-width="2"
-      />
-      <component :is="iconComponent" v-else :size="18" :stroke-width="1.75" />
-    </span>
+    <button
+      v-if="isInteractive"
+      type="button"
+      class="file-card__trigger"
+      :aria-label="`预览文件 ${displayName}`"
+      :aria-current="props.active ? 'true' : undefined"
+      :title="isRow ? rowTooltip : undefined"
+      data-testid="file-card-trigger"
+      @click="handleTriggerClick"
+    >
+      <span
+        class="file-card__icon"
+        :class="[
+          `file-card__icon--${fileCategory}`,
+          { 'file-card__icon--thumb': isImageThumb },
+        ]"
+        aria-hidden="true"
+      >
+        <img
+          v-if="isImageThumb && inlineUrl !== null"
+          :src="inlineUrl"
+          alt=""
+          class="file-card__thumb-img"
+          loading="lazy"
+          @error="thumbFailed = true"
+        />
+        <component
+          :is="iconComponent"
+          v-else
+          :size="isRow ? 15 : 18"
+          :stroke-width="1.75"
+        />
+      </span>
 
-    <div class="file-card__body">
-      <span class="file-card__name" :title="displayName">{{ displayName }}</span>
-      <span v-if="props.state === 'saving'" class="file-card__meta">
-        正在保存文件…
+      <template v-if="isRow">
+        <span class="file-card__name">{{ displayName }}</span>
+        <span v-if="formattedSize !== null" class="file-card__row-size">
+          {{ formattedSize }}
+        </span>
+      </template>
+
+      <span v-else class="file-card__body">
+        <span class="file-card__name" :title="displayName">{{ displayName }}</span>
+        <span class="file-card__meta">{{ cardMetaText }}</span>
       </span>
-      <span v-else-if="props.state === 'failed'" class="file-card__meta file-card__meta--error">
-        {{ props.errorMessage ?? "文件保存失败" }}
+    </button>
+
+    <div
+      v-else
+      class="file-card__trigger file-card__trigger--static"
+      role="status"
+      :aria-label="
+        props.state === 'saving'
+          ? `正在保存文件 ${displayName}`
+          : `文件 ${displayName} 保存失败`
+      "
+    >
+      <span class="file-card__icon" aria-hidden="true">
+        <Loader2
+          v-if="props.state === 'saving'"
+          class="file-card__spinner"
+          :size="18"
+          :stroke-width="2"
+        />
+        <AlertCircle v-else :size="18" :stroke-width="2" />
       </span>
-      <span v-else class="file-card__meta">
-        <span class="file-card__badge">{{ extensionBadge }}</span>
-        <span v-if="formattedSize !== null">{{ formattedSize }}</span>
+      <span class="file-card__body">
+        <span class="file-card__name" :title="displayName">{{ displayName }}</span>
+        <span v-if="props.state === 'saving'" class="file-card__meta">
+          正在保存文件…
+        </span>
+        <span v-else class="file-card__meta file-card__meta--error">
+          {{ props.errorMessage ?? "文件保存失败" }}
+        </span>
       </span>
     </div>
 
-    <div v-if="props.state === 'ready' && props.file !== null" class="file-card__actions">
+    <div v-if="isInteractive && props.file !== null" class="file-card__actions">
       <a
         v-if="downloadUrl !== null"
         class="icon-button file-card__action"
         :href="downloadUrl"
         :download="props.file.filename"
-        aria-label="下载文件"
+        :aria-label="`下载文件 ${props.file.filename}`"
         title="下载文件"
         @click="handleDownloadClick"
       >
@@ -230,7 +331,7 @@ function formatFileSize(bytes: number): string {
         v-if="props.showDelete"
         type="button"
         class="icon-button file-card__action file-card__action--danger"
-        aria-label="删除文件"
+        :aria-label="`删除文件 ${props.file.filename}`"
         title="删除文件"
         @click="handleDeleteClick"
       >

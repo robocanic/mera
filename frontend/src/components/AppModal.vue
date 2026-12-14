@@ -1,5 +1,17 @@
+<script lang="ts">
+import {
+  getActiveModalStackDepth,
+  pushOverlayLayer,
+  removeOverlayLayer,
+} from "@/composables/useOverlayStack";
+
+export { getActiveModalStackDepth };
+</script>
+
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+
+export type ModalSize = "sm" | "md" | "xl";
 
 const props = withDefaults(
   defineProps<{
@@ -7,30 +19,39 @@ const props = withDefaults(
     titleId: string;
     describedById?: string;
     role?: "dialog" | "alertdialog";
+    size?: ModalSize;
+    flush?: boolean;
     danger?: boolean;
     closeDisabled?: boolean;
+    noTransition?: boolean;
     testId?: string;
   }>(),
   {
     describedById: undefined,
     role: "dialog",
+    size: "sm",
+    flush: false,
     danger: false,
     closeDisabled: false,
+    noTransition: false,
     testId: undefined,
   },
 );
 
 const emit = defineEmits<{
   close: [];
+  afterLeave: [];
 }>();
 
 defineSlots<{
   default: () => unknown;
 }>();
 
+const isClient = typeof document !== "undefined";
 const dialogRef = ref<HTMLElement | null>(null);
+const modalId = Symbol("mera-modal");
 let previouslyFocused: HTMLElement | null = null;
-let previousBodyOverflow: string | null = null;
+let isLocked = false;
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -56,18 +77,8 @@ function requestClose(): void {
   }
 }
 
-function handleKeydown(event: KeyboardEvent): void {
-  if (!props.open) {
-    return;
-  }
-  if (event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation();
-    requestClose();
-    return;
-  }
-  if (event.key !== "Tab") {
+function handleTabTrap(event: KeyboardEvent): void {
+  if (!props.open || event.key !== "Tab") {
     return;
   }
   const focusable = getFocusableElements();
@@ -95,30 +106,44 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 function lockBackground(): void {
-  if (typeof document === "undefined") {
+  if (typeof document === "undefined" || isLocked) {
     return;
   }
+  isLocked = true;
   previouslyFocused =
     document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
-  previousBodyOverflow = document.body.style.overflow;
-  document.body.style.overflow = "hidden";
-  document.addEventListener("keydown", handleKeydown);
+  pushOverlayLayer({
+    id: modalId,
+    modal: true,
+    lockScroll: true,
+    onEscape: requestClose,
+    onKeydown: handleTabTrap,
+  });
 }
 
 function unlockBackground(): void {
-  if (typeof document === "undefined") {
+  if (typeof document === "undefined" || !isLocked) {
     return;
   }
-  document.removeEventListener("keydown", handleKeydown);
-  if (previousBodyOverflow !== null) {
-    document.body.style.overflow = previousBodyOverflow;
-    previousBodyOverflow = null;
-  }
-  if (previouslyFocused !== null) {
+  isLocked = false;
+  removeOverlayLayer(modalId);
+  if (previouslyFocused !== null && previouslyFocused.isConnected) {
     previouslyFocused.focus();
-    previouslyFocused = null;
+  }
+  previouslyFocused = null;
+}
+
+function focusContent(): void {
+  if (!props.open) {
+    return;
+  }
+  const firstFocusable = getFocusableElements()[0];
+  if (firstFocusable !== undefined) {
+    firstFocusable.focus();
+  } else {
+    dialogRef.value?.focus();
   }
 }
 
@@ -128,12 +153,7 @@ watch(
     if (isOpen) {
       lockBackground();
       await nextTick();
-      const firstFocusable = getFocusableElements()[0];
-      if (firstFocusable !== undefined) {
-        firstFocusable.focus();
-      } else {
-        dialogRef.value?.focus();
-      }
+      focusContent();
     } else {
       unlockBackground();
     }
@@ -144,29 +164,46 @@ watch(
 onBeforeUnmount(() => {
   unlockBackground();
 });
+
+defineExpose({
+  focusContent,
+});
 </script>
 
 <template>
-  <Transition name="mera-fade">
-    <div
-      v-if="props.open"
-      class="mera-dialog-backdrop"
-      role="presentation"
-      @click.self="requestClose"
+  <Teleport to="body" :disabled="!isClient">
+    <Transition
+      :css="!props.noTransition"
+      :name="props.noTransition ? undefined : 'mera-fade'"
+      @after-leave="emit('afterLeave')"
     >
-      <section
-        ref="dialogRef"
-        class="mera-dialog"
-        :class="{ 'mera-dialog--danger': props.danger }"
-        :role="props.role"
-        aria-modal="true"
-        :aria-labelledby="props.titleId"
-        :aria-describedby="props.describedById"
-        :data-testid="props.testId"
-        tabindex="-1"
+      <div
+        v-if="props.open"
+        class="mera-dialog-backdrop"
+        :class="{ 'mera-dialog-backdrop--xl': props.size === 'xl' }"
+        role="presentation"
+        @click.self="requestClose"
       >
-        <slot />
-      </section>
-    </div>
-  </Transition>
+        <section
+          ref="dialogRef"
+          class="mera-dialog"
+          :class="[
+            `mera-dialog--${props.size}`,
+            {
+              'mera-dialog--danger': props.danger,
+              'mera-dialog--flush': props.flush,
+            },
+          ]"
+          :role="props.role"
+          aria-modal="true"
+          :aria-labelledby="props.titleId"
+          :aria-describedby="props.describedById"
+          :data-testid="props.testId"
+          tabindex="-1"
+        >
+          <slot />
+        </section>
+      </div>
+    </Transition>
+  </Teleport>
 </template>

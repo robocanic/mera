@@ -3,6 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAuthLifecycle, sanitizeRedirect } from "@/composables";
 import {
+  getCachedPreviewPayload,
+  getPreviewUiState,
+  patchPreviewUiState,
+  setCachedPreviewPayload,
+} from "@/components/preview/preview-cache";
+import {
   useConversationStore,
   useConversationStreamStore,
   useSessionStore,
@@ -56,6 +62,12 @@ describe("global authentication lifecycle", () => {
       (loadHttpGolden().turn_list as { items: unknown[] }).items[0],
     );
     useTurnStore().upsertTurn(sampleTurn);
+    setCachedPreviewPayload("502", '"etag-secret"', "code", {
+      kind: "text",
+      text: "private financial sheet",
+      truncated: false,
+    });
+    patchPreviewUiState("502", { tableFilterQuery: "GMV" });
 
     const stop = vi.spyOn(useConversationStreamStore(), "stop");
     const replace = vi.spyOn(router, "replace");
@@ -71,6 +83,8 @@ describe("global authentication lifecycle", () => {
     expect(session.status).toBe("anonymous");
     expect(useConversationStore().items).toEqual([]);
     expect(useTurnStore().forConversation("123")).toEqual([]);
+    expect(getCachedPreviewPayload("502", '"etag-secret"', "code")).toBeNull();
+    expect(getPreviewUiState("502")).toEqual({});
     expect(router.currentRoute.value.fullPath).toBe("/login?redirect=/c/42");
   });
 });

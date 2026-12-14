@@ -8,42 +8,36 @@ import {
 
 import { sanitizeRedirect } from "@/composables";
 import { useSessionStore } from "@/stores";
-import {
-  ConversationWorkspaceView,
-  LoginView,
-  NotFoundView,
-  RegisterView,
-} from "@/views";
 
 export const appRoutes: readonly RouteRecordRaw[] = [
   {
     path: "/login",
     name: "login",
-    component: LoginView,
+    component: () => import("@/views/LoginView.vue"),
     meta: { anonymousOnly: true },
   },
   {
     path: "/register",
     name: "register",
-    component: RegisterView,
+    component: () => import("@/views/RegisterView.vue"),
     meta: { anonymousOnly: true },
   },
   {
     path: "/",
     name: "home",
-    component: ConversationWorkspaceView,
+    component: () => import("@/views/ConversationWorkspaceView.vue"),
     meta: { requiresAuth: true },
   },
   {
     path: "/c/:conversationId([1-9][0-9]*)",
     name: "conversation",
-    component: ConversationWorkspaceView,
+    component: () => import("@/views/ConversationWorkspaceView.vue"),
     meta: { requiresAuth: true },
   },
   {
     path: "/:pathMatch(.*)*",
     name: "not-found",
-    component: NotFoundView,
+    component: () => import("@/views/NotFoundView.vue"),
     meta: { requiresAuth: true },
   },
 ];

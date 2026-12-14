@@ -88,15 +88,23 @@ const InteractiveComposer = defineComponent({
   },
   setup(props, context) {
     const bindings = runScriptSetup(ComposerScript, props, context);
-    const sender = readBindingRef(bindings, "sender");
+    const draft = readBindingRef(bindings, "draft");
     const validationError = readBindingRef(bindings, "validationError");
     return () =>
       h("composer-host", [
-        h(SenderStub, {
-          ref: sender,
-          onChange: (): unknown => invokeBinding(bindings, "syncDraft"),
-          onSubmit: (): unknown => invokeBinding(bindings, "submit"),
+        h("sender-editor", {
+          value: draft.value,
+          onInput: (value: unknown): void => {
+            if (typeof value !== "string") {
+              throw new Error("Composer input must be a string.");
+            }
+            draft.value = value;
+            invokeBinding(bindings, "handleInput");
+          },
+          onKeydown: (key: unknown): unknown =>
+            key === "Enter" ? invokeBinding(bindings, "submit") : undefined,
         }),
+        h("composer-draft", String(draft.value ?? "")),
         h("composer-error", String(validationError.value ?? "")),
       ]);
   },
@@ -260,7 +268,7 @@ describe("real script-setup component interactions", () => {
     await flushPromises();
 
     expect(onSend).toHaveBeenCalledWith("Hello");
-    expect(senderControl).toEqual({ text: "", clearCount: 1 });
+    expect(findTestNode(mounted.root, "composer-draft").children[0]?.text).toBe("");
     mounted.app.unmount();
   });
 
@@ -281,7 +289,7 @@ describe("real script-setup component interactions", () => {
     await flushPromises();
 
     expect(onSend).toHaveBeenCalledWith("Keep me");
-    expect(senderControl).toEqual({ text: "Keep me", clearCount: 0 });
+    expect(findTestNode(mounted.root, "composer-draft").children[0]?.text).toBe("Keep me");
     expect(findTestNode(mounted.root, "composer-error").children[0]?.text).toBe("");
     mounted.app.unmount();
   });

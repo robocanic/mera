@@ -1,0 +1,333 @@
+/* App Shell */
+.app-shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  background: var(--color-background);
+  transition: grid-template-columns var(--duration-layout) var(--ease-out);
+}
+
+.app-shell--sidebar-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.app-shell__sidebar {
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--color-rail);
+  border-right: 1px solid var(--color-border);
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+
+.app-shell--sidebar-collapsed .app-shell__sidebar {
+  border-right-color: transparent;
+}
+
+.app-shell__sidebar-inner {
+  position: relative;
+  display: flex;
+  width: var(--sidebar-width);
+  min-width: var(--sidebar-width);
+  height: 100%;
+  flex-direction: column;
+  transition:
+    opacity var(--duration-base) var(--ease-out),
+    transform var(--duration-layout) var(--ease-out);
+}
+
+.app-shell--sidebar-collapsed .app-shell__sidebar-inner {
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-12px);
+}
+
+.app-shell__sidebar-collapse {
+  position: absolute;
+  z-index: 2;
+  top: 0.5rem;
+  right: 0.625rem;
+}
+
+.app-shell__sidebar-body {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.app-shell__sidebar-footer {
+  display: flex;
+  padding: 0.5rem 0.625rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  background: var(--color-rail);
+  border-top: 1px solid var(--color-border);
+}
+
+.app-shell__drawer-inner {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  background: var(--color-rail);
+}
+
+.app-shell__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--color-background);
+}
+
+.app-shell__header {
+  display: flex;
+  flex: 0 0 auto;
+  height: var(--header-height);
+  min-height: var(--header-height);
+  padding: 0 clamp(0.875rem, 2vw, 1.5rem);
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--color-background);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.app-shell__banner {
+  flex: 0 0 auto;
+}
+
+.app-shell__collapsed-controls {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.25rem;
+  margin-right: 0.25rem;
+}
+
+.app-shell__menu,
+.app-shell__mobile-new {
+  display: none;
+  flex: 0 0 auto;
+}
+
+/* Sidebar Footer Account Popover */
+.app-shell__account {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+}
+
+.app-shell__account .el-dropdown {
+  display: flex;
+  width: 100%;
+}
+
+.app-shell-account-popper .el-dropdown-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--font-size-sm);
+}
+
+.app-shell__account-trigger {
+  display: flex;
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.5rem;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.app-shell__account-trigger:hover,
+.app-shell__account-trigger[aria-expanded="true"] {
+  color: var(--color-text);
+  background: var(--color-surface-hover);
+}
+
+.app-shell__avatar {
+  display: inline-grid;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--color-brand-text);
+  background: var(--color-brand-soft);
+  border-radius: var(--radius-pill);
+  font-size: 0.7rem;
+  font-weight: var(--font-weight-semibold);
+}
+
+.app-shell__account-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-shell__account-chevron {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+}
+
+.app-shell__account-menu {
+  position: absolute;
+  z-index: 30;
+  bottom: calc(100% + 0.5rem);
+  left: 0;
+  display: grid;
+  width: 100%;
+  min-width: 12.5rem;
+  padding: 0.35rem;
+  gap: 0.2rem;
+  background: var(--color-card);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-popover);
+}
+
+.app-shell__account-error {
+  margin: 0 0 0.2rem;
+  padding: 0.35rem 0.5rem;
+  color: var(--color-danger);
+  background: var(--color-danger-surface);
+  border-radius: var(--radius-small);
+  font-size: var(--font-size-xs);
+}
+
+.app-shell__menu-item {
+  display: flex;
+  width: 100%;
+  min-height: 2.125rem;
+  padding: 0.35rem 0.6rem;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--color-text);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-small);
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.app-shell__menu-item:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+}
+
+.app-shell__menu-item--danger {
+  color: var(--color-danger);
+}
+
+.app-shell__menu-item--danger:hover:not(:disabled) {
+  background: var(--color-danger-surface);
+}
+
+.app-shell__content {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.app-shell__composer {
+  flex: 0 0 auto;
+  padding: 0.5rem clamp(1rem, 3vw, 1.5rem) 1.25rem;
+  background: var(--color-background);
+  transition: padding-bottom var(--duration-panel) var(--ease-out);
+}
+
+.conversation-not-found {
+  display: grid;
+  flex: 1 1 auto;
+  padding: 2rem 1.25rem;
+  place-items: center;
+}
+
+.conversation-not-found__card {
+  display: grid;
+  max-width: 24rem;
+  justify-items: center;
+  gap: 0.75rem;
+  text-align: center;
+}
+
+.conversation-not-found__card h2 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.conversation-not-found__desc {
+  margin: 0 0 0.5rem;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+}
+
+.message-list__messages-error {
+  display: flex;
+  margin-bottom: 1rem;
+  padding: 0.6rem 0.85rem;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--color-danger);
+  background: var(--color-danger-surface);
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-medium);
+  font-size: var(--font-size-sm);
+}
+
+.message-list__retry-button {
+  margin-left: auto;
+  padding: 0.25rem 0.75rem;
+  flex: 0 0 auto;
+  font-size: var(--font-size-xs);
+}
+
+/* Centered Empty Hero Stage */
+.app-shell--empty-stage .app-shell__main {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.app-shell--empty-stage .app-shell__content {
+  flex: 0 1 auto;
+  margin-top: auto;
+}
+
+.app-shell--empty-stage .message-list {
+  flex: 0 1 auto;
+  overflow: visible;
+}
+
+.app-shell--empty-stage .message-list__empty {
+  min-height: auto;
+  align-content: center;
+  padding-block: 1rem 1.25rem;
+}
+
+.app-shell--empty-stage .app-shell__composer {
+  margin-bottom: auto;
+  padding-bottom: clamp(1.75rem, 5vh, 3.5rem);
+}
+

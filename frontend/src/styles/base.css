@@ -1,0 +1,647 @@
+/* Keyframe Motion Primitives */
+@keyframes mera-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 var(--color-brand-ring);
+  }
+  70% {
+    box-shadow: 0 0 0 5px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@keyframes mera-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes mera-shimmer {
+  0% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes mera-msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  min-width: 20rem;
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  color: var(--color-text);
+  background: var(--color-background);
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--line-height-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  caret-color: var(--color-brand);
+}
+
+::selection {
+  color: var(--color-text);
+  background: var(--color-selection);
+}
+
+/* Subtle themed scrollbars */
+* {
+  scrollbar-color: var(--color-scrollbar-thumb) transparent;
+  scrollbar-width: thin;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-scrollbar-thumb);
+  border-radius: var(--radius-pill);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-scrollbar-thumb-hover);
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  color: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+summary:focus-visible,
+a:focus-visible,
+[contenteditable="true"]:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Vue Transitions */
+.mera-pop-enter-active,
+.mera-pop-leave-active {
+  transition:
+    opacity var(--duration-base) var(--ease-out),
+    transform var(--duration-base) var(--ease-out);
+}
+
+.mera-pop-enter-from,
+.mera-pop-leave-to {
+  opacity: 0;
+  transform: translateY(6px) scale(0.97);
+}
+
+.mera-fade-enter-active,
+.mera-fade-leave-active {
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+
+.mera-fade-enter-from,
+.mera-fade-leave-to {
+  opacity: 0;
+}
+
+.mera-banner-enter-active,
+.mera-banner-leave-active {
+  transition:
+    opacity var(--duration-base) var(--ease-out),
+    transform var(--duration-base) var(--ease-out);
+}
+
+.mera-banner-enter-from,
+.mera-banner-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+.mera-icon-swap-enter-active,
+.mera-icon-swap-leave-active {
+  transition:
+    opacity 90ms var(--ease-out),
+    transform 90ms var(--ease-out);
+}
+
+.mera-icon-swap-enter-from {
+  opacity: 0;
+  transform: rotate(-35deg) scale(0.8);
+}
+
+.mera-icon-swap-leave-to {
+  opacity: 0;
+  transform: rotate(35deg) scale(0.8);
+}
+
+/* Brand Lockup & Emblem */
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  color: var(--color-text);
+  user-select: none;
+}
+
+.brand-lockup--interactive {
+  cursor: pointer;
+}
+
+.brand-lockup .brand-emblem {
+  transform: translateY(-0.0625rem);
+}
+
+.brand-lockup__heading {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  line-height: 1;
+  transform: translateY(0.0625rem);
+}
+
+.brand-lockup__wordmark {
+  display: block;
+  width: auto;
+  height: 1.3125rem;
+  overflow: visible;
+}
+
+.brand-lockup--xs .brand-lockup__wordmark {
+  height: 1.125rem;
+}
+
+.brand-lockup--sm .brand-lockup__wordmark {
+  height: 1.3125rem;
+}
+
+.brand-lockup--md .brand-lockup__wordmark {
+  height: 1.5625rem;
+}
+
+.brand-lockup--lg .brand-lockup__wordmark {
+  height: 2.375rem;
+}
+
+.brand-lockup__leaf-left {
+  transform-box: fill-box;
+  transform-origin: 96% 96%;
+}
+
+.brand-lockup__leaf-right {
+  transform-box: fill-box;
+  transform-origin: 6% 96%;
+}
+
+.brand-emblem {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  user-select: none;
+}
+
+.brand-emblem--interactive {
+  cursor: pointer;
+}
+
+.brand-emblem__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: var(--shadow-mascot-sm);
+}
+
+.brand-emblem__shadow {
+  width: 48%;
+  height: 0.375rem;
+  margin-top: -0.125rem;
+  border-radius: 50%;
+  background: var(--color-mascot-ground-shadow);
+  filter: blur(3px);
+  transform-origin: center;
+}
+
+.brand-emblem--xs {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+
+.brand-emblem--sm {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+.brand-emblem--md {
+  width: 2rem;
+  height: 2rem;
+}
+
+.brand-emblem--lg {
+  width: 3.75rem;
+  height: 3.75rem;
+  margin: 0 auto 0.85rem;
+}
+
+.brand-emblem--lg .brand-emblem__svg {
+  filter: var(--shadow-mascot-lg);
+}
+
+/* Mascot Layered SVG Motion */
+.brand-emblem .mera-whole {
+  transform-box: fill-box;
+  transform-origin: 50% 88%;
+  transition: transform var(--duration-panel) var(--ease-out);
+}
+
+.brand-emblem .mera-leaf-left {
+  transform-box: fill-box;
+  transform-origin: 92% 92%;
+  transition: transform var(--duration-panel) var(--ease-out);
+}
+
+.brand-emblem .mera-leaf-right {
+  transform-box: fill-box;
+  transform-origin: 8% 92%;
+  transition: transform var(--duration-panel) var(--ease-out);
+}
+
+.brand-emblem .mera-eyes {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+
+.brand-emblem .mera-face {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  transition: transform var(--duration-panel) var(--ease-out);
+}
+
+.brand-emblem .mera-blush {
+  opacity: 0.82;
+  transition: opacity var(--duration-base) var(--ease-standard);
+}
+
+.brand-emblem[data-mood="idle"] .mera-whole {
+  animation: mera-float 3.6s ease-in-out infinite;
+}
+
+.brand-emblem[data-mood="idle"] .brand-emblem__shadow {
+  animation: mera-shadow-float 3.6s ease-in-out infinite;
+}
+
+.brand-emblem[data-mood="idle"] .mera-leaf-left {
+  animation: mera-breeze-left 4.2s ease-in-out infinite;
+}
+
+.brand-emblem[data-mood="idle"] .mera-leaf-right {
+  animation: mera-breeze-right 4.2s ease-in-out -0.6s infinite;
+}
+
+.brand-emblem[data-mood="idle"] .mera-eyes {
+  animation: mera-blink 4.8s ease-in-out infinite;
+}
+
+.brand-emblem[data-mood="thinking"] .mera-whole {
+  animation: mera-think-tilt 1.7s ease-in-out infinite;
+}
+
+.brand-emblem[data-mood="thinking"] .mera-leaf-left {
+  animation: mera-think-leaf-l 0.85s ease-in-out infinite;
+}
+
+.brand-emblem[data-mood="thinking"] .mera-leaf-right {
+  animation: mera-think-leaf-r 0.85s ease-in-out -0.42s infinite;
+}
+
+.brand-emblem[data-mood="thinking"] .mera-face {
+  animation: mera-think-gaze 1.7s ease-in-out infinite;
+}
+
+.brand-emblem[data-mood="happy"] .mera-whole,
+.brand-emblem--interactive:hover .mera-whole {
+  animation: mera-happy-hop 0.72s var(--ease-out) 1;
+}
+
+.brand-emblem[data-mood="happy"] .brand-emblem__shadow,
+.brand-emblem--interactive:hover .brand-emblem__shadow {
+  animation: mera-shadow-hop 0.72s var(--ease-out) 1;
+}
+
+.brand-emblem[data-mood="happy"] .mera-leaf-left,
+.brand-emblem--interactive:hover .mera-leaf-left {
+  animation: mera-happy-leaf-l 0.72s var(--ease-out) 1;
+}
+
+.brand-emblem[data-mood="happy"] .mera-leaf-right,
+.brand-emblem--interactive:hover .mera-leaf-right {
+  animation: mera-happy-leaf-r 0.72s var(--ease-out) 1;
+}
+
+.brand-emblem[data-mood="happy"] .mera-blush,
+.brand-emblem--interactive:hover .mera-blush {
+  opacity: 1;
+}
+
+.conversation-sidebar__header .brand-lockup:hover .mera-leaf-left,
+.brand-lockup--interactive:hover .brand-lockup__leaf-left,
+.conversation-sidebar__header .brand-lockup:hover .brand-lockup__leaf-left {
+  animation: mera-happy-leaf-l 0.6s var(--ease-out) 1;
+}
+
+.conversation-sidebar__header .brand-lockup:hover .mera-leaf-right,
+.brand-lockup--interactive:hover .brand-lockup__leaf-right,
+.conversation-sidebar__header .brand-lockup:hover .brand-lockup__leaf-right {
+  animation: mera-happy-leaf-r 0.6s var(--ease-out) 1;
+}
+
+.brand-emblem[data-mood="error"] .mera-whole {
+  animation: mera-error-shake 0.55s ease-in-out 1;
+}
+
+.brand-emblem[data-mood="error"] .mera-leaf-left {
+  transform: rotate(-10deg);
+}
+
+.brand-emblem[data-mood="error"] .mera-leaf-right {
+  transform: rotate(10deg);
+}
+
+@keyframes mera-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.6px); }
+}
+
+@keyframes mera-shadow-float {
+  0%, 100% { transform: scaleX(1); opacity: 0.9; }
+  50% { transform: scaleX(0.86); opacity: 0.55; }
+}
+
+@keyframes mera-breeze-left {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-4.5deg); }
+}
+
+@keyframes mera-breeze-right {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(5deg); }
+}
+
+@keyframes mera-blink {
+  0%, 44%, 49%, 100% { transform: scaleY(1); }
+  46.5% { transform: scaleY(0.08); }
+}
+
+@keyframes mera-think-tilt {
+  0%, 100% { transform: rotate(-4.5deg) translateY(0); }
+  50% { transform: rotate(4.5deg) translateY(-1.6px); }
+}
+
+@keyframes mera-think-leaf-l {
+  0%, 100% { transform: rotate(-2deg); }
+  50% { transform: rotate(-11deg); }
+}
+
+@keyframes mera-think-leaf-r {
+  0%, 100% { transform: rotate(2deg); }
+  50% { transform: rotate(12deg); }
+}
+
+@keyframes mera-think-gaze {
+  0%, 100% { transform: translate(-0.8px, -0.6px); }
+  50% { transform: translate(0.8px, -1px); }
+}
+
+@keyframes mera-happy-hop {
+  0% { transform: scale(1, 1) translateY(0); }
+  18% { transform: scale(1.07, 0.92) translateY(1.2px); }
+  46% { transform: scale(0.95, 1.06) translateY(-6.5px); }
+  72% { transform: scale(1.03, 0.97) translateY(0.5px); }
+  100% { transform: scale(1, 1) translateY(0); }
+}
+
+@keyframes mera-shadow-hop {
+  0%, 100% { transform: scaleX(1); opacity: 0.9; }
+  18% { transform: scaleX(1.08); opacity: 1; }
+  46% { transform: scaleX(0.68); opacity: 0.35; }
+}
+
+@keyframes mera-happy-leaf-l {
+  0%, 100% { transform: rotate(0deg); }
+  42% { transform: rotate(-15deg); }
+  70% { transform: rotate(3deg); }
+}
+
+@keyframes mera-happy-leaf-r {
+  0%, 100% { transform: rotate(0deg); }
+  42% { transform: rotate(16deg); }
+  70% { transform: rotate(-3deg); }
+}
+
+@keyframes mera-error-shake {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  20% { transform: translateX(-3px) rotate(-3deg); }
+  45% { transform: translateX(3px) rotate(3deg); }
+  70% { transform: translateX(-1.5px) rotate(-1.5deg); }
+}
+
+@keyframes mera-reduced-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.68; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand-emblem .mera-whole,
+  .brand-emblem .mera-leaf-left,
+  .brand-emblem .mera-leaf-right,
+  .brand-emblem .mera-eyes,
+  .brand-emblem .mera-face,
+  .brand-emblem__shadow,
+  .brand-lockup__leaf-left,
+  .brand-lockup__leaf-right {
+    animation: none !important;
+  }
+
+  .brand-emblem[data-mood="thinking"] .brand-emblem__svg {
+    animation: mera-reduced-pulse 1.8s ease-in-out infinite;
+  }
+}
+
+/* Base Buttons */
+.primary-button,
+.secondary-button,
+.danger-button,
+.icon-button {
+  min-height: 2.125rem;
+  border-radius: var(--radius-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-standard);
+}
+
+.primary-button:active:not(:disabled),
+.secondary-button:active:not(:disabled),
+.danger-button:active:not(:disabled),
+.icon-button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.primary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 2.125rem;
+  padding: 0 0.875rem;
+  color: var(--color-action-text);
+  background: var(--color-action);
+  border: 1px solid transparent;
+  border-radius: var(--radius-medium);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+}
+
+.primary-button:hover:not(:disabled) {
+  background: var(--color-action-hover);
+}
+
+.primary-button:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 2.125rem;
+  padding: 0 0.75rem;
+  color: var(--color-text);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-medium);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+  box-shadow: var(--shadow-card);
+}
+
+.secondary-button:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  border-color: var(--color-border-strong);
+}
+
+.danger-button {
+  padding: 0 1rem;
+  color: var(--color-brand-on);
+  background: var(--color-danger-action);
+  border: 1px solid transparent;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.danger-button:hover:not(:disabled) {
+  background: var(--color-danger-action-hover);
+}
+
+.icon-button {
+  display: inline-grid;
+  width: 2rem;
+  min-height: 2rem;
+  padding: 0;
+  place-items: center;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
+}
+
+.icon-button:hover:not(:disabled) {
+  color: var(--color-text);
+  background: var(--color-surface-hover);
+}
+
+.primary-button:disabled,
+.secondary-button:disabled,
+.danger-button:disabled,
+.icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+/* Skeleton Primitives */
+.mera-skeleton {
+  display: block;
+  background: var(--color-surface);
+  border-radius: var(--radius-small);
+  animation: mera-shimmer 1.5s var(--ease-in-out) infinite;
+}
+
+.mera-skeleton--row {
+  height: 1.5rem;
+}
+
+.mera-skeleton--line {
+  height: 0.9rem;
+}
+
+.mera-skeleton--bubble {
+  height: 2.75rem;
+  border-radius: var(--radius-large);
+}
+

@@ -1,30 +1,42 @@
+// @vitest-environment jsdom
+import { createApp, defineComponent, h, nextTick, ref } from "vue";
 import { describe, expect, it } from "vitest";
 
-import { createStreamingMarkdownRendererProps } from "@/components/streaming-markdown";
+import AppMarkdown from "@/components/AppMarkdown.vue";
 
-describe("streaming Markdown renderer", () => {
-  it("enables the Element-Plus-X v2 animation adapter with sanitization", () => {
-    const props = createStreamingMarkdownRendererProps("**Streaming safely**");
+describe("AppMarkdown streaming and sanitization", () => {
+  it("updates sanitized HTML reactively across streaming toggle and preserves safe external links", async () => {
+    const content = ref("**Streaming safely**");
+    const streaming = ref(false);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
 
-    expect(props).toMatchObject({
-      markdown: "**Streaming safely**",
-      enableAnimate: true,
-      sanitize: true,
-      allowHtml: false,
-      enableLatex: false,
-      enableShiki: false,
-      enableMermaid: false,
-      sanitizeOptions: {
-        sanitizeOptions: {
-          attributes: {
-            span: [["className", "x-md-animated-word"]],
-          },
+    const app = createApp(
+      defineComponent({
+        setup() {
+          return () =>
+            h(AppMarkdown, {
+              content: content.value,
+              streaming: streaming.value,
+            });
         },
-      },
-    });
-    expect(props.customAttrs.a()).toEqual({
-      target: "_blank",
-      rel: "noopener noreferrer",
-    });
+      }),
+    );
+    app.mount(host);
+    await nextTick();
+    expect(host.innerHTML).toContain("<strong>Streaming safely</strong>");
+
+    streaming.value = true;
+    content.value = "Check [docs](https://example.com) <script>alert(1)</script>";
+    await nextTick();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(host.innerHTML).toContain("app-markdown--streaming");
+    expect(host.innerHTML).toContain('target="_blank"');
+    expect(host.innerHTML).toContain('rel="noopener noreferrer"');
+    expect(host.innerHTML).not.toContain("<script");
+
+    app.unmount();
+    host.remove();
   });
 });

@@ -2,10 +2,16 @@ import { createSSRApp, h } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { describe, expect, it, vi } from "vitest";
 
-import AppFilePanel from "@/components/AppFilePanel.vue";
 import BinaryFallbackCard from "@/components/preview/BinaryFallbackCard.vue";
 import CodeTextPreview from "@/components/preview/CodeTextPreview.vue";
-import { parseDelimitedTable } from "@/components/preview/csv-parser";
+import {
+  detectNumericColumns,
+  parseDelimitedTable,
+} from "@/components/preview/csv-parser";
+import {
+  HTML_SANDBOX_CSP,
+  injectSandboxCsp,
+} from "@/components/preview/html-sandbox";
 import HtmlSandboxPreview from "@/components/preview/HtmlSandboxPreview.vue";
 import ImagePreview from "@/components/preview/ImagePreview.vue";
 import MarkdownPreview from "@/components/preview/MarkdownPreview.vue";
@@ -106,6 +112,16 @@ describe("Preview kind resolver and RFC 4180 CSV/TSV parser", () => {
     expect(capped.totalCols).toBe(6);
     expect(capped.truncatedRows).toBe(true);
     expect(capped.truncatedCols).toBe(true);
+
+    // Truncated byte stream strips incomplete trailing line cleanly
+    const cutCsv = "sku,price\nA01,¥79.00\nA02,¥139";
+    const cleaned = parseDelimitedTable(cutCsv, ",", { truncatedBytes: true });
+    expect(cleaned.rows).toEqual([["A01", "¥79.00"]]);
+    expect(cleaned.droppedPartialTrailingRow).toBe(true);
+    expect(detectNumericColumns(cleaned.headers, cleaned.rows)).toEqual([
+      false,
+      true,
+    ]);
   });
 });
 
@@ -146,7 +162,7 @@ describe("8 safe previewer components and AppFilePanel", () => {
     expect(audioHtml).toContain("controls");
   });
 
-  it("renders HtmlSandboxPreview with strict sandbox='allow-scripts' and NO allow-same-origin", async () => {
+  it("renders HtmlSandboxPreview with strict sandbox='allow-scripts', NO allow-same-origin, and injected CSP meta", async () => {
     const html = await renderHtml(() =>
       h(HtmlSandboxPreview, {
         htmlText: "<!doctype html><html><body><h1>Dashboard</h1></body></html>",
@@ -159,6 +175,15 @@ describe("8 safe previewer components and AppFilePanel", () => {
     expect(html).not.toContain("allow-popups");
     expect(html).toContain('referrerpolicy="no-referrer"');
     expect(html).toContain("srcdoc=");
+    expect(html).toContain("Content-Security-Policy");
+    expect(html).toContain("default-src &#39;none&#39;");
+
+    expect(injectSandboxCsp("<html><HEAD><title>A</title></HEAD><body>x</body></html>"))
+      .toContain(`<HEAD><meta http-equiv="Content-Security-Policy" content="${HTML_SANDBOX_CSP}"><title>A</title>`);
+    expect(injectSandboxCsp("<div>fragment</div>"))
+      .toMatch(/^<meta http-equiv="Content-Security-Policy"[^>]+><div>fragment<\/div>$/u);
+    expect(injectSandboxCsp("<!DOCTYPE html><div>x</div>"))
+      .toContain(`<!DOCTYPE html><head><meta http-equiv="Content-Security-Policy" content="${HTML_SANDBOX_CSP}"></head><div>x</div>`);
   });
 
   it("renders MarkdownPreview safely, CodeTextPreview JSON formatting + truncation, TablePreview CSV, PdfPreview, and BinaryFallbackCard", async () => {
@@ -204,6 +229,9 @@ describe("8 safe previewer components and AppFilePanel", () => {
     );
     expect(csvHtml).toContain("<table");
     expect(csvHtml).toContain("north");
+    expect(csvHtml).toContain("preview-table__cell--num");
+    expect(csvHtml).toContain("preview-table__rownum");
+    expect(csvHtml).toContain('data-testid="preview-table-search"');
 
     const pdfHtml = await renderHtml(() =>
       h(PdfPreview, {
@@ -228,24 +256,23 @@ describe("8 safe previewer components and AppFilePanel", () => {
     expect(binaryHtml).toContain("下载文件");
   });
 
-  it("renders AppFilePanel filter tabs and list view cleanly", async () => {
-    const file = makeFile();
-    const listHtml = await renderHtml(() =>
-      h(AppFilePanel, {
-        files: [file],
-        filteredFiles: [file],
-        selectedFile: null,
-        filterKind: "all",
-        loading: false,
-        hasMore: false,
-        loadingMore: false,
-        error: null,
-        onDeleteFile: vi.fn().mockResolvedValue(undefined),
+  it("renders TablePreview with immutable original row numbers, deep search beyond preview cap, and no orphan tabpanel on CSV", async () => {
+    const rows = Array.from({ length: 520 }, (_, idx) => `SKU-${idx + 1},${(idx + 1) * 10}`);
+    const bigCsv = ["sku,gmv", ...rows].join("\n");
+    const parsed = parseDelimitedTable(bigCsv);
+    expect(parsed.rows).toHaveLength(500);
+    expect(parsed.allRows).toHaveLength(520);
+    expect(parsed.allRows[519]?.rowNumber).toBe(520);
+    expect(parsed.allRows[519]?.cells[0]).toBe("SKU-520");
+
+    const csvHtml = await renderHtml(() =>
+      h(TablePreview, {
+        file: makeFile({ filename: "sales.csv", mime_type: "text/csv" }),
+        mode: "csv",
+        text: "sku,gmv\nA,100\nB,200\n",
+        downloadUrl: "/api/v1/files/502/content?disposition=attachment",
       }),
     );
-    expect(listHtml).toContain('data-testid="file-filter-all"');
-    expect(listHtml).toContain('data-testid="file-filter-artifact"');
-    expect(listHtml).toContain('data-testid="file-filter-upload"');
-    expect(listHtml).toContain("report.html");
+    expect(csvHtml).not.toContain('role="tabpanel"');
   });
 });

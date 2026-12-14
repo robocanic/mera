@@ -27,8 +27,9 @@ web
 - **Core workflows (current):**
   1. 本地邮箱账号注册、登录与会话退出；
   2. 左侧会话列表管理（新建、切换、重命名、删除、分页加载、运行/失败状态识别）；
-  3. 主工作区多轮对话、实时流式 Markdown 回复阅读、可折叠的 Tool 执行步骤查看，以及异常/断线重连状态提示。
-- **Planned roadmap workflows (future phases):** 右侧只读 Agent 待办列表（Phase 2）、持久化产物列表与安全预览（Phase 3）、沙箱执行（Phase 4）。
+  3. 主工作区多轮对话、实时流式 Markdown 回复阅读、可折叠 Tool 执行步骤、浏览器直传文件/大视频与产物卡片展示；
+  4. 顶栏可钉住总览浮层（Overview Popover）与右侧通用内容槽位（支持 8 类电商级安全文件预览、全屏放大及未来 Todo/SubAgent 轨迹扩展）。
+- **Planned roadmap workflows (future phases):** 多模态理解与异步生图/生视频（Phase 3）、Skills SOP 编排（Phase 4）、主对话内联 HITL 与权限控制（Phase 5）、TikHub MCP 选品（Phase 6）、长期记忆（Phase 7）、上下文压缩（Phase 8）、SubAgent 协作（Phase 9）及 Agent 待办列表。
 
 ## Capabilities and Constraints
 
@@ -46,7 +47,7 @@ web
 - **Product name:** 麦芽（Mera）（保留，不更名）。
 - **Language:** 简体中文为主（`zh-CN`）。
 - **Visual craft bar (confirmed):** 采用 **品类标准（Category Standard）** 路线，整体工艺质感对标 **Codex + ChatGPT + Linear**（90%+ 极简纯净中性骨架、发丝线边框、克制信息层级与高频操作手顺）。
-- **Brand accent commitment (confirmed):** 面向电商经营场景引入品牌主色 **活力珊瑚橘（Merchant Coral）**，采用**主按钮强化**策略，在发送按钮、登录/注册主按钮、品牌徽章、焦点环与活跃状态中建立明确品牌辨识度。
+- **Brand accent commitment (confirmed):** 引入品牌主色 **麦芽翠绿（Sprout Emerald `#16794a` / 深色 `#198754` & `#4ade80`）**，呼应麦芽嫩芽品牌标识，采用**主按钮强化**策略，在发送按钮、登录/注册主按钮、焦点环、钉住态标识与活跃运行状态中建立克制而清晰的辨识度。
 - **Theme modes (confirmed):** 全局视觉基线同时覆盖 **浅色（Light）** 与 **深色（Dark）** 两套完整语义 Token。
 
 ## Evidence on Hand

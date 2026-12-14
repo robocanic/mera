@@ -1,10 +1,26 @@
 import { defineStore } from "pinia";
 
 import { type ApiClient, apiClient } from "@/api";
+import {
+  clearAllPreviewCache,
+  clearPreviewCacheForFile,
+} from "@/components/preview/preview-cache";
 import { resolveUserError } from "@/errors";
 import type { EntityId, FileKind, FileSummary, OpaqueCursor } from "@/types";
 
+export const MAX_CACHED_FILE_CONVERSATIONS = 10;
+
 export type FileFilterKind = "all" | FileKind;
+
+export type FileFilterCounts = Readonly<{
+  all: number;
+  artifact: number;
+  upload: number;
+}>;
+
+export type LoadConversationFilesOptions = Readonly<{
+  kind?: FileFilterKind;
+}>;
 
 type ConversationFilesBucket = {
   items: FileSummary[];
@@ -18,10 +34,11 @@ type ConversationFilesBucket = {
 
 type FileStoreState = {
   byConversation: Record<EntityId, ConversationFilesBucket>;
-  inspectorOpen: boolean;
-  selectedFileId: EntityId | null;
-  selectedFileSnapshot: FileSummary | null;
+  accessOrder: EntityId[];
+  snapshotsById: Record<EntityId, FileSummary>;
   filterKind: FileFilterKind;
+  lastDeletedFileId: EntityId | null;
+  deletedEventSeq: number;
 };
 
 function createEmptyBucket(): ConversationFilesBucket {
@@ -60,10 +77,11 @@ function mergeFiles(
 export const useFileStore = defineStore("files", {
   state: (): FileStoreState => ({
     byConversation: {},
-    inspectorOpen: false,
-    selectedFileId: null,
-    selectedFileSnapshot: null,
+    accessOrder: [],
+    snapshotsById: {},
     filterKind: "all",
+    lastDeletedFileId: null,
+    deletedEventSeq: 0,
   }),
   getters: {
     filesForConversation:
@@ -72,6 +90,28 @@ export const useFileStore = defineStore("files", {
         conversationId === null
           ? []
           : state.byConversation[conversationId]?.items ?? [],
+    countsForConversation:
+      (state) =>
+      (conversationId: EntityId | null): FileFilterCounts => {
+        const items =
+          conversationId === null
+            ? []
+            : state.byConversation[conversationId]?.items ?? [];
+        let artifact = 0;
+        let upload = 0;
+        for (const item of items) {
+          if (item.kind === "artifact") {
+            artifact += 1;
+          } else {
+            upload += 1;
+          }
+        }
+        return {
+          all: items.length,
+          artifact,
+          upload,
+        };
+      },
     filteredFilesForConversation:
       (state) =>
       (conversationId: EntityId | null): readonly FileSummary[] => {
@@ -105,48 +145,96 @@ export const useFileStore = defineStore("files", {
         conversationId === null
           ? null
           : state.byConversation[conversationId]?.error ?? null,
-    selectedFile(state): FileSummary | null {
-      if (state.selectedFileId === null) {
-        return null;
-      }
-      for (const bucket of Object.values(state.byConversation)) {
-        const match = bucket.items.find((item) => item.id === state.selectedFileId);
-        if (match !== undefined) {
-          return match;
+    getFileById:
+      (state) =>
+      (fileId: EntityId | null): FileSummary | null => {
+        if (fileId === null) {
+          return null;
         }
-      }
-      return state.selectedFileSnapshot?.id === state.selectedFileId
-        ? state.selectedFileSnapshot
-        : null;
-    },
+        for (const bucket of Object.values(state.byConversation)) {
+          const match = bucket.items.find((item) => item.id === fileId);
+          if (match !== undefined) {
+            return match;
+          }
+        }
+        return state.snapshotsById[fileId] ?? null;
+      },
   },
   actions: {
+    touchConversation(conversationId: EntityId): void {
+      this.accessOrder = [
+        ...this.accessOrder.filter((id) => id !== conversationId),
+        conversationId,
+      ];
+    },
+    evictIfNeeded(protectedConversationId: EntityId): void {
+      const cachedIds = Object.keys(this.byConversation);
+      if (cachedIds.length <= MAX_CACHED_FILE_CONVERSATIONS) {
+        return;
+      }
+      let remaining = cachedIds.length;
+      const nextOrder: EntityId[] = [];
+      for (const id of this.accessOrder) {
+        const bucket = this.byConversation[id];
+        if (bucket === undefined) {
+          continue;
+        }
+        const isProtected =
+          id === protectedConversationId || bucket.loading || bucket.loadingMore;
+        if (remaining > MAX_CACHED_FILE_CONVERSATIONS && !isProtected) {
+          bucket.requestVersion += 1;
+          for (const item of bucket.items) {
+            delete this.snapshotsById[item.id];
+          }
+          delete this.byConversation[id];
+          remaining -= 1;
+          continue;
+        }
+        nextOrder.push(id);
+      }
+      this.accessOrder = nextOrder;
+    },
     ensureBucket(conversationId: EntityId): ConversationFilesBucket {
       const existing = this.byConversation[conversationId];
       if (existing !== undefined) {
+        this.touchConversation(conversationId);
         return existing;
       }
       const created = createEmptyBucket();
       this.byConversation[conversationId] = created;
+      this.touchConversation(conversationId);
+      this.evictIfNeeded(conversationId);
       return created;
+    },
+    rememberSnapshot(file: FileSummary): void {
+      this.snapshotsById[file.id] = file;
+      if (file.conversation_id !== null) {
+        this.upsertFile(file.conversation_id, file);
+      }
     },
     async loadForConversation(
       conversationId: EntityId,
       client: ApiClient = apiClient,
+      options: LoadConversationFilesOptions = {},
     ): Promise<readonly FileSummary[]> {
       const bucket = this.ensureBucket(conversationId);
       const version = ++bucket.requestVersion;
       bucket.loading = true;
       bucket.error = null;
+      const query =
+        options.kind !== undefined && options.kind !== "all"
+          ? { limit: 50, kind: options.kind }
+          : { limit: 50 };
       try {
-        const page = await client.listConversationFiles(conversationId, {
-          limit: 50,
-        });
+        const page = await client.listConversationFiles(conversationId, query);
         const current = this.byConversation[conversationId];
         if (current === undefined || current.requestVersion !== version) {
           return current?.items ?? [];
         }
         current.items = mergeFiles([], page.items);
+        for (const item of page.items) {
+          this.snapshotsById[item.id] = item;
+        }
         current.nextCursor = page.next_cursor;
         current.loaded = true;
         return current.items;
@@ -176,6 +264,7 @@ export const useFileStore = defineStore("files", {
       ) {
         return;
       }
+      this.touchConversation(conversationId);
       const version = bucket.requestVersion;
       const cursor = bucket.nextCursor;
       bucket.loadingMore = true;
@@ -190,6 +279,9 @@ export const useFileStore = defineStore("files", {
           return;
         }
         current.items = mergeFiles(current.items, page.items);
+        for (const item of page.items) {
+          this.snapshotsById[item.id] = item;
+        }
         current.nextCursor = page.next_cursor;
       } catch (error: unknown) {
         const current = this.byConversation[conversationId];
@@ -207,27 +299,7 @@ export const useFileStore = defineStore("files", {
     upsertFile(conversationId: EntityId, file: FileSummary): void {
       const bucket = this.ensureBucket(conversationId);
       bucket.items = mergeFiles(bucket.items, [file]);
-      if (this.selectedFileId === file.id) {
-        this.selectedFileSnapshot = file;
-      }
-    },
-    openPreview(file: FileSummary): void {
-      if (file.conversation_id !== null) {
-        this.upsertFile(file.conversation_id, file);
-      }
-      this.selectedFileId = file.id;
-      this.selectedFileSnapshot = file;
-      this.inspectorOpen = true;
-    },
-    selectFile(file: FileSummary | null): void {
-      this.selectedFileId = file?.id ?? null;
-      this.selectedFileSnapshot = file;
-    },
-    toggleInspector(open?: boolean): void {
-      this.inspectorOpen = open ?? !this.inspectorOpen;
-    },
-    closeInspector(): void {
-      this.inspectorOpen = false;
+      this.snapshotsById[file.id] = file;
     },
     setFilterKind(kind: FileFilterKind): void {
       this.filterKind = kind;
@@ -248,39 +320,37 @@ export const useFileStore = defineStore("files", {
           bucket.items = bucket.items.filter((item) => item.id !== fileId);
         }
       }
-      if (this.selectedFileId === fileId) {
-        this.selectedFileId = null;
-        this.selectedFileSnapshot = null;
-      }
+      delete this.snapshotsById[fileId];
+      clearPreviewCacheForFile(fileId);
+      this.lastDeletedFileId = fileId;
+      this.deletedEventSeq += 1;
     },
     clearConversation(conversationId: EntityId): void {
       const bucket = this.byConversation[conversationId];
       if (bucket !== undefined) {
         bucket.requestVersion += 1;
-        if (
-          this.selectedFileId !== null &&
-          bucket.items.some((item) => item.id === this.selectedFileId)
-        ) {
-          this.selectedFileId = null;
-          this.selectedFileSnapshot = null;
+        for (const item of bucket.items) {
+          delete this.snapshotsById[item.id];
+          clearPreviewCacheForFile(item.id);
         }
       }
       delete this.byConversation[conversationId];
+      this.accessOrder = this.accessOrder.filter((id) => id !== conversationId);
     },
-    resetSelection(): void {
-      this.selectedFileId = null;
-      this.selectedFileSnapshot = null;
-      this.inspectorOpen = false;
+    resetFilter(): void {
+      this.filterKind = "all";
     },
     resetAll(): void {
       for (const bucket of Object.values(this.byConversation)) {
         bucket.requestVersion += 1;
       }
       this.byConversation = {};
-      this.inspectorOpen = false;
-      this.selectedFileId = null;
-      this.selectedFileSnapshot = null;
+      this.accessOrder = [];
+      this.snapshotsById = {};
       this.filterKind = "all";
+      this.lastDeletedFileId = null;
+      this.deletedEventSeq = 0;
+      clearAllPreviewCache();
     },
   },
 });

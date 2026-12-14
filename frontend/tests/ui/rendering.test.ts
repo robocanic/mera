@@ -161,7 +161,9 @@ describe("conversation UI rendering", () => {
       ),
     );
 
-    expect(html).toContain('data-max-width="min(50rem, 100%)"');
+    expect(html).toContain('class="message-bubble__frame"');
+    expect(html).toContain('class="message-bubble__surface"');
+    expect(html).toContain("A longer human message");
   });
 
   it("replaces a temporary assistant with the persisted message on the active turn", async () => {
@@ -472,6 +474,35 @@ describe("conversation UI rendering", () => {
       ),
     );
 
+    const streamingWithUsage = await renderToString(
+      registerUiStubs(
+        createSSRApp({
+          render: () =>
+            h(AppAgentLoop, {
+              turnId,
+              requestMessageId,
+              items: [
+                {
+                  kind: "assistant",
+                  key: "message:458",
+                  messageId: "458",
+                  content: "Streaming reply",
+                  streaming: true,
+                },
+              ],
+              streaming: true,
+              turnStatus: "running",
+              error: null,
+              usage: {
+                input_tokens: 120,
+                output_tokens: 45,
+                total_tokens: 165,
+              },
+            }),
+        }),
+      ),
+    );
+
     expect(withUsageAndError).toContain('data-testid="turn-token-usage"');
     expect(withUsageAndError).toContain('aria-live="off"');
     expect(withUsageAndError).toContain("165");
@@ -482,6 +513,10 @@ describe("conversation UI rendering", () => {
 
     expect(withoutUsageOrError).not.toContain('data-testid="turn-token-usage"');
     expect(withoutUsageOrError).not.toContain('data-testid="turn-error"');
+
+    expect(streamingWithUsage).not.toContain("agent-loop__actions");
+    expect(streamingWithUsage).not.toContain('data-testid="turn-token-usage"');
+    expect(streamingWithUsage).not.toContain("复制本条回复");
   });
 
   it("renders load-older button when hasMore is true and hides it when false", async () => {

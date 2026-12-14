@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import AppShell from "@/components/AppShell.vue";
-import { useFileStore } from "@/stores";
+import { useFileStore, useWorkspaceSlotStore } from "@/stores";
 import type { FileSummary } from "@/types";
 
 const ElDrawerStub = defineComponent({
@@ -65,6 +65,8 @@ async function renderShell(inspectorOpen: boolean): Promise<string> {
   });
   app.component("ElDrawer", ElDrawerStub);
   app.component("ElDropdown", ElDropdownStub);
+  app.component("ElDropdownMenu", ElDropdownStub);
+  app.component("ElDropdownItem", ElDropdownStub);
   return await renderToString(app);
 }
 
@@ -73,26 +75,31 @@ describe("3-column collapsible AppShell and file inspector state", () => {
     setActivePinia(createPinia());
   });
 
-  it("keeps right inspector collapsed by default and opens cleanly when inspectorOpen=true", async () => {
+  it("keeps right inspector collapsed with inert by default and opens cleanly with splitter when inspectorOpen=true", async () => {
     const collapsedHtml = await renderShell(false);
     expect(collapsedHtml).toContain("app-shell--has-inspector");
     expect(collapsedHtml).not.toContain("app-shell--inspector-open");
+    expect(collapsedHtml).toContain("inert");
 
     const openHtml = await renderShell(true);
     expect(openHtml).toContain("app-shell--inspector-open");
     expect(openHtml).toContain('data-testid="inspector-slot"');
+    expect(openHtml).toContain('data-testid="workspace-slot-splitter"');
   });
 
-  it("opens inspector when selecting a file and resets cleanly on conversation switch", () => {
-    const store = useFileStore();
-    expect(store.inspectorOpen).toBe(false);
+  it("opens generic right slot via useWorkspaceSlotStore and resets cleanly on conversation switch", () => {
+    const fileStore = useFileStore();
+    const slotStore = useWorkspaceSlotStore();
+    expect(slotStore.slotOpen).toBe(false);
 
-    store.openPreview(SAMPLE_FILE);
-    expect(store.inspectorOpen).toBe(true);
-    expect(store.selectedFile?.id).toBe("502");
+    fileStore.rememberSnapshot(SAMPLE_FILE);
+    slotStore.openFile(SAMPLE_FILE.id);
+    expect(slotStore.slotOpen).toBe(true);
+    expect(slotStore.activeFileId).toBe("502");
+    expect(fileStore.getFileById(slotStore.activeFileId)?.id).toBe("502");
 
-    store.resetSelection();
-    expect(store.inspectorOpen).toBe(false);
-    expect(store.selectedFile).toBeNull();
+    slotStore.syncConversation("999", true);
+    expect(slotStore.slotOpen).toBe(false);
+    expect(slotStore.activeFileId).toBeNull();
   });
 });

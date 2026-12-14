@@ -18,15 +18,14 @@
     "pinia": "4.0.2",
     "read-excel-file": "^9.3.24",
     "vue": "3.5.40",
-    "vue-element-plus-x": "2.0.3",
-    "vue-router": "5.2.0",
-    "x-markdown-vue": "0.0.202"
+    "vue-router": "5.2.0"
   },
   "devDependencies": {
     "@playwright/test": "1.62.0",
     "@types/node": "26.1.1",
     "@vitejs/plugin-vue": "6.0.8",
     "@vue/tsconfig": "0.8.1",
+    "jsdom": "^31.2.0",
     "typescript": "5.9.3",
     "vite": "8.1.5",
     "vitest": "4.1.10",

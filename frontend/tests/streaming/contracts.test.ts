@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ApiClient, ApiError } from "@/api";
 import {
@@ -13,6 +13,7 @@ import {
   parseTurnStepMessageResponse,
   parseTurnSubmissionResponse,
   parseTurnUsage,
+  setStrictKeyValidation,
   ValidationError,
 } from "@/types";
 
@@ -20,6 +21,37 @@ import { RecordingHttpTransport } from "./fakes";
 import { loadHttpGolden, loadSseGolden } from "./fixtures";
 
 describe("frozen F8 HTTP and SSE contracts", () => {
+  beforeAll(() => {
+    setStrictKeyValidation(true);
+  });
+
+  afterAll(() => {
+    setStrictKeyValidation(false);
+  });
+
+  it("tolerates forward-compatible unknown fields in default runtime mode while still validating known field types", () => {
+    setStrictKeyValidation(false);
+    try {
+      const parsed = parseTurnUsage(
+        { input_tokens: 10, output_tokens: 20, total_tokens: 30, cache_read_tokens: 5 },
+        "usage",
+      );
+      expect(parsed).toEqual({
+        input_tokens: 10,
+        output_tokens: 20,
+        total_tokens: 30,
+      });
+      expect(() =>
+        parseTurnUsage(
+          { input_tokens: -1, output_tokens: 20, total_tokens: 19, cache_read_tokens: 5 },
+          "usage",
+        ),
+      ).toThrow(ValidationError);
+    } finally {
+      setStrictKeyValidation(true);
+    }
+  });
+
   it("validates shared HTTP golden responses and preserves decimal IDs as strings", () => {
     const golden = loadHttpGolden();
     const conversations = parseConversationListResponse(golden.conversation_list);

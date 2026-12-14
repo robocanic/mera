@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount } from "vue";
 import { AlertCircle, ArrowDown } from "@lucide/vue";
 
 import { useMessageListScroll } from "@/composables";
@@ -19,6 +19,7 @@ const props = withDefaults(
   defineProps<{
     turns: readonly TurnViewModel[];
     activeTurnId?: EntityId | null;
+    activeFileId?: EntityId | null;
     streamingMessages: readonly StreamingAssistant[];
     tools: readonly ToolDisplay[];
     displayName?: string | null;
@@ -29,6 +30,7 @@ const props = withDefaults(
   }>(),
   {
     activeTurnId: null,
+    activeFileId: null,
     displayName: null,
     hasMore: false,
     loadingOlder: false,
@@ -67,6 +69,55 @@ const {
   hasMore: () => props.hasMore,
   loadingOlder: () => props.loadingOlder,
   onLoadOlder: () => emit("load-older"),
+});
+
+let locateHighlightTimer: ReturnType<typeof setTimeout> | null = null;
+let lastHighlightedEl: HTMLElement | null = null;
+
+function clearLocateHighlight(): void {
+  if (locateHighlightTimer !== null) {
+    clearTimeout(locateHighlightTimer);
+    locateHighlightTimer = null;
+  }
+  if (lastHighlightedEl !== null) {
+    lastHighlightedEl.classList.remove("file-card--located");
+    lastHighlightedEl = null;
+  }
+}
+
+function locateFileCard(fileId: EntityId): boolean {
+  const root = scroller.value;
+  if (root === null) {
+    return false;
+  }
+  const escaped =
+    typeof CSS !== "undefined" && typeof CSS.escape === "function"
+      ? CSS.escape(fileId)
+      : fileId.replace(/"/gu, '\\"');
+  const card = root.querySelector<HTMLElement>(`[data-file-id="${escaped}"]`);
+  if (card === null) {
+    return false;
+  }
+  clearLocateHighlight();
+  card.scrollIntoView({ behavior: "smooth", block: "center" });
+  const focusTarget =
+    card.querySelector<HTMLElement>(".file-card__trigger, button, a[href]") ??
+    card;
+  focusTarget.focus({ preventScroll: true });
+  card.classList.add("file-card--located");
+  lastHighlightedEl = card;
+  locateHighlightTimer = setTimeout(() => {
+    clearLocateHighlight();
+  }, 1600);
+  return true;
+}
+
+onBeforeUnmount(() => {
+  clearLocateHighlight();
+});
+
+defineExpose({
+  locateFileCard,
 });
 </script>
 
@@ -143,6 +194,7 @@ const {
             :message-id="entry.messageId"
             :content="entry.content"
             :attachments="entry.attachments"
+            :active-file-id="props.activeFileId"
             @preview-file="emit('previewFile', $event)"
           />
           <AppAgentLoop
@@ -151,6 +203,7 @@ const {
             :request-message-id="entry.requestMessageId"
             :items="entry.items"
             :artifacts="entry.artifacts"
+            :active-file-id="props.activeFileId"
             :streaming="entry.streaming"
             :turn-status="entry.turnStatus"
             :error="entry.error"

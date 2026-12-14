@@ -190,7 +190,7 @@ export const useConversationStreamStore = defineStore("conversationStream", {
           ) {
             return;
           }
-          if (turn.turn_status !== "running") {
+          if (turn.turn_status === "completed" || turn.turn_status === "failed") {
             this.closeSubscription();
             this.transportError = null;
             this.stream = {

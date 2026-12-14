@@ -1,15 +1,7 @@
 <script setup lang="ts">
-import {
-  computed,
-  markRaw,
-  onBeforeUnmount,
-  onMounted,
-  shallowRef,
-  type Component,
-} from "vue";
+import { onBeforeUnmount, ref, watch } from "vue";
 
 import { renderSafeMarkdown } from "./markdown";
-import { createStreamingMarkdownRendererProps } from "./streaming-markdown";
 
 const props = withDefaults(
   defineProps<{
@@ -21,38 +13,51 @@ const props = withDefaults(
   },
 );
 
-const sanitizedHtml = computed(() => renderSafeMarkdown(props.content));
-const streamingRenderer = shallowRef<Component | null>(null);
-const streamingRendererProps = computed(() =>
-  createStreamingMarkdownRendererProps(props.content),
+const sanitizedHtml = ref(renderSafeMarkdown(props.content));
+let pendingFrameId: number | null = null;
+
+function cancelScheduledFrame(): void {
+  if (
+    pendingFrameId !== null &&
+    typeof window !== "undefined" &&
+    typeof window.cancelAnimationFrame === "function"
+  ) {
+    window.cancelAnimationFrame(pendingFrameId);
+    pendingFrameId = null;
+  }
+}
+
+watch(
+  () => [props.content, props.streaming] as const,
+  ([nextContent, isStreaming]) => {
+    if (
+      !isStreaming ||
+      typeof window === "undefined" ||
+      typeof window.requestAnimationFrame !== "function"
+    ) {
+      cancelScheduledFrame();
+      sanitizedHtml.value = renderSafeMarkdown(nextContent);
+      return;
+    }
+    if (pendingFrameId !== null) {
+      return;
+    }
+    pendingFrameId = window.requestAnimationFrame(() => {
+      pendingFrameId = null;
+      sanitizedHtml.value = renderSafeMarkdown(props.content);
+    });
+  },
 );
 
-let disposed = false;
-onMounted(() => {
-  if (!props.streaming) {
-    return;
-  }
-  void import("x-markdown-vue").then((module) => {
-    if (!disposed) {
-      streamingRenderer.value = markRaw(module.MarkdownRenderer);
-    }
-  });
-});
-
 onBeforeUnmount(() => {
-  disposed = true;
+  cancelScheduledFrame();
 });
 </script>
 
 <template>
   <div
-    v-if="props.streaming && streamingRenderer !== null"
-    class="app-markdown app-markdown--streaming"
-  >
-    <component
-      :is="streamingRenderer"
-      v-bind="streamingRendererProps"
-    ></component>
-  </div>
-  <div v-else class="app-markdown" v-html="sanitizedHtml"></div>
+    class="app-markdown"
+    :class="{ 'app-markdown--streaming': props.streaming }"
+    v-html="sanitizedHtml"
+  ></div>
 </template>

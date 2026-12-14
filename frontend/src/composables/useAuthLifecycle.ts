@@ -6,6 +6,7 @@ import {
   apiClient,
   configureBrowserApiAuthentication,
 } from "@/api";
+import { clearAllPreviewCache } from "@/components/preview/preview-cache";
 import {
   configureSessionEndedHandler,
   useConversationStore,
@@ -13,6 +14,7 @@ import {
   useFileStore,
   useSessionStore,
   useTurnStore,
+  useWorkspaceSlotStore,
 } from "@/stores";
 
 export type AuthLifecycle = Readonly<{
@@ -49,6 +51,8 @@ export function createAuthLifecycle(
     useConversationStore().reset();
     useTurnStore().clearAll();
     useFileStore().resetAll();
+    useWorkspaceSlotStore().resetAll();
+    clearAllPreviewCache();
     session.markAnonymous();
     const redirect = sanitizeRedirect(
       redirectPath ?? router.currentRoute.value.fullPath,

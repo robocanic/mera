@@ -1,9 +1,12 @@
 import { onBeforeUnmount, onMounted } from "vue";
 
+import { getActiveModalStackDepth } from "./useOverlayStack";
+
 export interface WorkspaceShortcutHandlers {
   readonly onNewConversation: () => void;
   readonly onToggleSidebar: () => void;
   readonly onFocusComposer: () => void;
+  readonly onToggleOverview?: () => void;
   readonly onEscape?: () => void;
 }
 
@@ -27,6 +30,10 @@ export function handleWorkspaceKeydown(
       handlers.onEscape();
       return true;
     }
+    return false;
+  }
+
+  if (getActiveModalStackDepth() > 0) {
     return false;
   }
 
@@ -54,6 +61,11 @@ export function handleWorkspaceKeydown(
   if (key === "/" && !event.shiftKey) {
     event.preventDefault();
     handlers.onFocusComposer();
+    return true;
+  }
+  if (key === "." && !event.shiftKey && handlers.onToggleOverview !== undefined) {
+    event.preventDefault();
+    handlers.onToggleOverview();
     return true;
   }
   return false;

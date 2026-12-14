@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { X } from "@lucide/vue";
 
+import { getModKeyLabel } from "@/utils/platform";
+
 import AppModal from "./AppModal.vue";
 
 const props = defineProps<{
@@ -10,6 +12,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: [];
 }>();
+
+const modKey = getModKeyLabel();
 </script>
 
 <template>
@@ -33,15 +37,19 @@ const emit = defineEmits<{
     <dl class="mera-shortcuts-list">
       <div class="mera-shortcuts-list__row">
         <dt>新建经营对话</dt>
-        <dd><kbd>⌘</kbd><kbd>K</kbd></dd>
+        <dd><kbd>{{ modKey }}</kbd><kbd>K</kbd></dd>
       </div>
       <div class="mera-shortcuts-list__row">
-        <dt>收起 / 展开侧栏</dt>
-        <dd><kbd>⌘</kbd><kbd>\</kbd></dd>
+        <dt>收起 / 展开左侧会话栏</dt>
+        <dd><kbd>{{ modKey }}</kbd><kbd>\</kbd></dd>
+      </div>
+      <div class="mera-shortcuts-list__row">
+        <dt>打开 / 收起本对话总览</dt>
+        <dd><kbd>{{ modKey }}</kbd><kbd>.</kbd></dd>
       </div>
       <div class="mera-shortcuts-list__row">
         <dt>聚焦对话输入框</dt>
-        <dd><kbd>⌘</kbd><kbd>/</kbd></dd>
+        <dd><kbd>{{ modKey }}</kbd><kbd>/</kbd></dd>
       </div>
       <div class="mera-shortcuts-list__row">
         <dt>发送消息 / 换行</dt>
